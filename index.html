@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>GetHuge — Workout Tracker</title>
   <meta name="theme-color" content="#09090b" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -26,7 +26,20 @@
     };
   </script>
   <style>
+    html, body {
+      touch-action: pan-x pan-y;
+      -webkit-text-size-adjust: 100%;
+      overflow-x: clip;
+      max-width: 100%;
+    }
     body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+    @media (max-width: 767px), (hover: none) and (pointer: coarse) {
+      input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+      select,
+      textarea {
+        font-size: 16px !important;
+      }
+    }
     input[type=number]::-webkit-inner-spin-button,
     input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
     input[type=number] { -moz-appearance: textfield; }
@@ -79,6 +92,18 @@
     }
     html[data-accent="rose"] {
       --acc-600: #e11d48; --acc-500: #f43f5e; --acc-400: #fb7185; --acc-300: #fda4af; --acc-200: #fecdd3; --acc-rgb: 244, 63, 94;
+    }
+    html[data-accent="cyan"] {
+      --acc-600: #0891b2; --acc-500: #06b6d4; --acc-400: #22d3ee; --acc-300: #67e8f9; --acc-200: #a5f3fc; --acc-rgb: 6, 182, 212;
+    }
+    html[data-accent="amber"] {
+      --acc-600: #d97706; --acc-500: #f59e0b; --acc-400: #fbbf24; --acc-300: #fcd34d; --acc-200: #fde68a; --acc-rgb: 245, 158, 11;
+    }
+    html[data-accent="indigo"] {
+      --acc-600: #4f46e5; --acc-500: #6366f1; --acc-400: #818cf8; --acc-300: #a5b4fc; --acc-200: #c7d2fe; --acc-rgb: 99, 102, 241;
+    }
+    html[data-accent="teal"] {
+      --acc-600: #0d9488; --acc-500: #14b8a6; --acc-400: #2dd4bf; --acc-300: #5eead4; --acc-200: #99f6e4; --acc-rgb: 20, 184, 166;
     }
 
     /* Dynamic Accent Overrides */
@@ -799,9 +824,6 @@
       const origEx = activeExercises[exIdx];
       const eff = getEffectiveExercise(programId, week, dayIndex, exIdx, origEx);
       const eb = getEffectiveBandForEntry(programId, week, dayIndex, exIdx);
-      const isFirst = exIdx === 0;
-      const isLast = exIdx === activeExercises.length - 1;
-
       openModal({
         title: eff.name,
         bodyHtml: `
@@ -821,14 +843,6 @@
               <i data-lucide="pencil" class="w-4 h-4 text-zinc-300"></i>
               <span>Edit Exercise Target</span>
             </button>
-            <div class="grid grid-cols-2 gap-2 pt-1">
-              <button type="button" id="exMenuUp" ${isFirst ? 'disabled' : ''} class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-800/60 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-200 text-xs font-semibold disabled:opacity-30 disabled:pointer-events-none transition cursor-pointer">
-                <i data-lucide="arrow-up" class="w-3.5 h-3.5"></i> Move Up
-              </button>
-              <button type="button" id="exMenuDown" ${isLast ? 'disabled' : ''} class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-800/60 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-200 text-xs font-semibold disabled:opacity-30 disabled:pointer-events-none transition cursor-pointer">
-                <i data-lucide="arrow-down" class="w-3.5 h-3.5"></i> Move Down
-              </button>
-            </div>
             <button type="button" id="exMenuRemove" class="w-full flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-zinc-800/40 hover:bg-red-500/15 border border-zinc-800 hover:border-red-500/40 text-zinc-400 hover:text-red-300 text-xs font-semibold transition cursor-pointer mt-1">
               <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
               <span>Remove Exercise</span>
@@ -843,26 +857,6 @@
       document.getElementById('exMenuSwap').addEventListener('click', () => openSwapModal(programId, week, dayIndex, exIdx, origEx));
       document.getElementById('exMenuBand').addEventListener('click', () => openBandModal(programId, week, dayIndex, exIdx, eff.name));
       document.getElementById('exMenuEdit').addEventListener('click', () => openEditExerciseModal(programId, dayIndex, exIdx));
-      document.getElementById('exMenuUp').addEventListener('click', () => {
-        if (exIdx <= 0) return;
-        const list = ensureCustomDayCopy(programId, dayIndex);
-        [list[exIdx - 1], list[exIdx]] = [list[exIdx], list[exIdx - 1]];
-        const dl = state.logs?.[programId]?.[week]?.[dayIndex];
-        if (dl) [dl[exIdx - 1], dl[exIdx]] = [dl[exIdx], dl[exIdx - 1]];
-        saveState();
-        closeModal();
-        renderWorkoutView();
-      });
-      document.getElementById('exMenuDown').addEventListener('click', () => {
-        const list = ensureCustomDayCopy(programId, dayIndex);
-        if (exIdx >= list.length - 1) return;
-        [list[exIdx], list[exIdx + 1]] = [list[exIdx + 1], list[exIdx]];
-        const dl = state.logs?.[programId]?.[week]?.[dayIndex];
-        if (dl) [dl[exIdx], dl[exIdx + 1]] = [dl[exIdx + 1], dl[exIdx]];
-        saveState();
-        closeModal();
-        renderWorkoutView();
-      });
       document.getElementById('exMenuRemove').addEventListener('click', () => {
         const list = ensureCustomDayCopy(programId, dayIndex);
         if (list.length <= 1) {
@@ -1010,6 +1004,7 @@
         restPreset: 120,
         // customDays[programId][dayIndex] = array of { name, prescription, sets, reps, note, id? }
         customDays: {},
+        weekOrders: {},
         // customPrograms: [{ id, name, isCustom: true, days: [{ day, focus, exercises: [...] }] }]
         customPrograms: [],
         // daySchedules[programId] = [{ day: 'Monday', focus: 'Upper' }, ...]
@@ -1431,7 +1426,13 @@
     }
 
 
-    function getDayExercises(programId, dayIndex) {
+    let pendingOrderBannerKey = null;
+
+    function getDayExercises(programId, dayIndex, week = null) {
+      if (week !== null) {
+        const wo = state.weekOrders?.[programId]?.[week]?.[dayIndex];
+        if (Array.isArray(wo) && wo.length > 0) return wo;
+      }
       const prog = getProgram(programId);
       const custom = state.customDays?.[programId]?.[dayIndex];
       if (Array.isArray(custom) && custom.length > 0) return custom;
@@ -2303,6 +2304,68 @@
       } catch (e) {}
     }
 
+    let chimeAudioEl = null;
+    function buildChimeWavDataUri() {
+      const sampleRate = 22050;
+      const dur = 0.72;
+      const n = Math.floor(sampleRate * dur);
+      const buf = new ArrayBuffer(44 + n * 2);
+      const view = new DataView(buf);
+      const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+      writeStr(0, 'RIFF'); view.setUint32(4, 36 + n * 2, true); writeStr(8, 'WAVE');
+      writeStr(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true); view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+      writeStr(36, 'data'); view.setUint32(40, n * 2, true);
+      const notes = [[880, 0, 0.2], [1175, 0.18, 0.2], [1568, 0.36, 0.34]];
+      for (let i = 0; i < n; i++) {
+        const t = i / sampleRate;
+        let sample = 0;
+        for (const [f, st, d] of notes) {
+          if (t >= st && t <= st + d) {
+            const lt = (t - st) / d;
+            const env = Math.sin(Math.PI * Math.min(1, lt * 6)) * (1 - lt);
+            sample += Math.sin(2 * Math.PI * f * t) * 0.45 * env;
+          }
+        }
+        view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, sample)) * 32767, true);
+      }
+      let bin = '';
+      const bytes = new Uint8Array(buf);
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return 'data:audio/wav;base64,' + btoa(bin);
+    }
+
+    function ensureChimeAudioEl() {
+      if (!chimeAudioEl) {
+        try {
+          chimeAudioEl = new Audio(buildChimeWavDataUri());
+          chimeAudioEl.preload = 'auto';
+          chimeAudioEl.volume = 0.9;
+        } catch (e) {}
+      }
+      return chimeAudioEl;
+    }
+
+    function maybeRequestNotifyPermission() {
+      try {
+        if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+          Notification.requestPermission().catch(() => {});
+        }
+      } catch (e) {}
+    }
+
+    function fireRestCompleteNotification() {
+      try {
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.visibilityState !== 'visible') {
+          new Notification('GetHuge — Rest Complete', {
+            body: 'Ready for your next set!',
+            tag: 'gethuge-rest-timer'
+          });
+        }
+      } catch (e) {}
+    }
+
     function triggerVibrate() {
       try {
         if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
@@ -2325,6 +2388,11 @@
           { freq: 1568, offset: 0.36, dur: 0.38 }
         ];
         const now = ctx.currentTime;
+        const el = ensureChimeAudioEl();
+        if (el) {
+          el.currentTime = 0;
+          el.play().catch(() => {});
+        }
         notes.forEach(n => {
           const osc = ctx.createOscillator();
           const gain = ctx.createGain();
@@ -2402,6 +2470,7 @@
         updateTimerUI();
         playBeep();
         triggerVibrate();
+        fireRestCompleteNotification();
         showToast('Rest complete — ready for your next set!', 'success');
         return;
       }
@@ -2413,6 +2482,8 @@
 
     function startTimer(seconds = null) {
       unlockAudio();
+      ensureChimeAudioEl();
+      maybeRequestNotifyPermission();
       if (timerInterval) clearInterval(timerInterval);
       if (seconds !== null) timerSeconds = seconds;
       if (timerSeconds <= 0) timerSeconds = state.restPreset;
@@ -2600,7 +2671,7 @@
         </div>`;
       }).join('');
 
-      const activeExercises = getDayExercises(prog.id, state.dayIndex);
+      const activeExercises = getDayExercises(prog.id, state.dayIndex, state.week);
       const isCustomLayout = Array.isArray(state.customDays?.[prog.id]?.[state.dayIndex]);
       // Exercise Cards
       const exercisesHtml = activeExercises.map((origEx, exIdx) => {
@@ -2698,7 +2769,7 @@
           </div>`;
         }).join('');
 
-        return `<article class="bg-zinc-900 rounded-2xl border transition shadow-sm ${allDone ? 'border-red-500/70' : 'border-zinc-800'}">
+        return `<article data-ex-card="${exIdx}" class="bg-zinc-900 rounded-2xl border transition shadow-sm relative ${allDone ? 'border-red-500/70' : 'border-zinc-800'}">
           <div class="p-4 sm:p-5 border-b border-zinc-800 flex items-start justify-between gap-3">
             <div class="min-w-0">
               <div class="flex items-center gap-2">
@@ -2729,7 +2800,12 @@
                 <i data-lucide="play-circle" class="w-3.5 h-3.5 ${state.videos && state.videos[ex.name.toLowerCase().trim()] ? 'text-red-400' : ''}"></i>
                 <span class="hidden sm:inline">Demo</span>
               </button>
-              <button type="button" data-ex-menu="${exIdx}" aria-label="Exercise options" title="Swap, Band, Edit, Reorder"
+              <button type="button" data-drag-ex="${exIdx}" aria-label="Drag to reorder ${escapeHtml(ex.name)}" title="Drag to reorder"
+                style="touch-action: none;"
+                class="drag-handle-btn p-1.5 rounded-lg border border-zinc-800 hover:border-zinc-600 bg-zinc-800/60 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 transition cursor-grab active:cursor-grabbing select-none">
+                <i data-lucide="grip-vertical" class="w-4 h-4 pointer-events-none"></i>
+              </button>
+              <button type="button" data-ex-menu="${exIdx}" aria-label="Exercise options" title="Swap, Band, Edit, Remove"
                 class="ex-menu-btn p-1.5 rounded-lg border border-zinc-800 hover:border-zinc-700 bg-zinc-800/60 hover:bg-zinc-800 text-zinc-300 hover:text-white transition cursor-pointer">
                 <i data-lucide="more-horizontal" class="w-4 h-4"></i>
               </button>
@@ -2841,8 +2917,23 @@
           </div>
         </div>
 
+        ${pendingOrderBannerKey === `${prog.id}_${state.week}_${state.dayIndex}` ? `
+          <div class="bg-zinc-900 border border-red-500/40 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+            <span class="text-xs font-semibold text-zinc-200">Order updated for Week ${state.week}. Save for future workouts?</span>
+            <div class="flex items-center gap-1.5">
+              <button id="saveFutureOrderBtn" type="button"
+                class="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold transition cursor-pointer">
+                Save for Future
+              </button>
+              <button id="keepWeekOrderBtn" type="button"
+                class="px-3 py-1.5 rounded-xl border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold transition cursor-pointer">
+                This Week Only
+              </button>
+            </div>
+          </div>` : ''}
+
         <!-- Exercise Cards -->
-        <div class="space-y-4">
+        <div id="exerciseCardsList" class="space-y-4">
           ${activeExercises.length ? exercisesHtml : `
             <div class="bg-zinc-900 rounded-2xl border border-dashed border-zinc-700 p-8 text-center">
               <i data-lucide="dumbbell" class="w-8 h-8 text-zinc-600 mx-auto mb-2"></i>
@@ -3135,6 +3226,184 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
           saveState();
           renderWorkoutView();
           showToast('Original exercise order restored.', 'info');
+        });
+      }
+
+      // Save / Keep Order banner handlers
+      const saveFutureBtn = document.getElementById('saveFutureOrderBtn');
+      if (saveFutureBtn) {
+        saveFutureBtn.addEventListener('click', () => {
+          const wo = state.weekOrders?.[prog.id]?.[state.week]?.[state.dayIndex];
+          if (Array.isArray(wo) && wo.length > 0) {
+            if (!state.customDays) state.customDays = {};
+            if (!state.customDays[prog.id]) state.customDays[prog.id] = {};
+            state.customDays[prog.id][state.dayIndex] = wo.map(e => ({ ...e }));
+            if (state.weekOrders?.[prog.id]?.[state.week]) {
+              delete state.weekOrders[prog.id][state.week][state.dayIndex];
+            }
+          }
+          pendingOrderBannerKey = null;
+          saveState();
+          renderWorkoutView();
+          showToast('Order saved for future workouts!', 'success');
+        });
+      }
+      const keepWeekBtn = document.getElementById('keepWeekOrderBtn');
+      if (keepWeekBtn) {
+        keepWeekBtn.addEventListener('click', () => {
+          pendingOrderBannerKey = null;
+          renderWorkoutView();
+          showToast(`Kept new order for Week ${state.week} only.`, 'info');
+        });
+      }
+
+      // Pointer-based Drag & Drop with auto-scroll & live snap-into-place
+      const cardsList = document.getElementById('exerciseCardsList');
+      if (cardsList) {
+        cardsList.querySelectorAll('.drag-handle-btn').forEach(handle => {
+          handle.addEventListener('pointerdown', (e) => {
+            if (e.button !== undefined && e.button !== 0) return;
+            e.preventDefault();
+            const fromIdx = parseInt(handle.dataset.dragEx, 10);
+            const cards = Array.from(cardsList.querySelectorAll('article[data-ex-card]'));
+            const dragCard = cards[fromIdx];
+            if (!dragCard || cards.length < 2) return;
+
+            handle.setPointerCapture(e.pointerId);
+            const startClientY = e.clientY;
+            const startScrollY = window.scrollY;
+            let lastClientY = e.clientY;
+            let toIdx = fromIdx;
+            let autoScrollRaf = null;
+            let committed = false;
+
+            const cardRects = cards.map(c => c.getBoundingClientRect());
+            const dragGap = cards.length > 1
+              ? Math.max(16, (cardRects[1].top - cardRects[0].bottom) || 16)
+              : 16;
+            const shiftDist = cardRects[fromIdx].height + dragGap;
+
+            cards.forEach((c, i) => {
+              if (i !== fromIdx) c.style.transition = 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)';
+            });
+            dragCard.style.zIndex = '40';
+            dragCard.style.transition = 'none';
+            dragCard.classList.add('ring-2', 'ring-red-500', 'shadow-2xl', 'opacity-95');
+
+            const applyLayout = () => {
+              const scrollDelta = window.scrollY - startScrollY;
+              const dy = (lastClientY - startClientY) + scrollDelta;
+              dragCard.style.transform = `translateY(${dy}px) scale(1.015)`;
+
+              // Compute target slot from dragged card's current center in document coords
+              const dragCenter = cardRects[fromIdx].top + startScrollY + dy + cardRects[fromIdx].height / 2;
+              let newTo = fromIdx;
+              for (let i = 0; i < cards.length; i++) {
+                if (i === fromIdx) continue;
+                const cTop = cardRects[i].top + startScrollY;
+                const cMid = cTop + cardRects[i].height / 2;
+                if (i < fromIdx && dragCenter < cMid) {
+                  newTo = Math.min(newTo, i);
+                } else if (i > fromIdx && dragCenter > cMid) {
+                  newTo = Math.max(newTo, i);
+                }
+              }
+              toIdx = newTo;
+
+              // Slide neighboring cards smoothly out of the way to preview snap slot
+              cards.forEach((c, i) => {
+                if (i === fromIdx) return;
+                if (fromIdx < toIdx && i > fromIdx && i <= toIdx) {
+                  c.style.transform = `translateY(${-shiftDist}px)`;
+                } else if (fromIdx > toIdx && i < fromIdx && i >= toIdx) {
+                  c.style.transform = `translateY(${shiftDist}px)`;
+                } else {
+                  c.style.transform = 'translateY(0px)';
+                }
+              });
+            };
+
+            const autoScrollStep = () => {
+              if (committed) return;
+              const topZone = 110;
+              const botZone = window.innerHeight - 130;
+              let speed = 0;
+              if (lastClientY < topZone) {
+                speed = -Math.ceil(((topZone - lastClientY) / topZone) * 18);
+              } else if (lastClientY > botZone) {
+                speed = Math.ceil(((lastClientY - botZone) / (window.innerHeight - botZone)) * 18);
+              }
+              if (speed !== 0) {
+                const prevY = window.scrollY;
+                window.scrollBy(0, speed);
+                if (window.scrollY !== prevY) applyLayout();
+              }
+              autoScrollRaf = requestAnimationFrame(autoScrollStep);
+            };
+            autoScrollRaf = requestAnimationFrame(autoScrollStep);
+
+            const onMove = (ev) => {
+              lastClientY = ev.clientY;
+              applyLayout();
+            };
+
+            const finishDrag = (commit) => {
+              if (committed) return;
+              committed = true;
+              if (autoScrollRaf) cancelAnimationFrame(autoScrollRaf);
+              handle.removeEventListener('pointermove', onMove);
+              handle.removeEventListener('pointerup', onUp);
+              handle.removeEventListener('pointercancel', onCancel);
+
+              // Calculate exact snap offset in document coords
+              let snapOffset = 0;
+              if (commit && toIdx !== fromIdx) {
+                if (toIdx > fromIdx) {
+                  for (let i = fromIdx + 1; i <= toIdx; i++) snapOffset += cardRects[i].height + dragGap;
+                } else {
+                  for (let i = toIdx; i < fromIdx; i++) snapOffset -= cardRects[i].height + dragGap;
+                }
+              }
+
+              dragCard.style.transition = 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)';
+              dragCard.style.transform = `translateY(${snapOffset}px) scale(1)`;
+
+              setTimeout(() => {
+                cards.forEach(c => {
+                  c.style.transform = '';
+                  c.style.zIndex = '';
+                  c.style.transition = '';
+                  c.classList.remove('ring-2', 'ring-red-500', 'shadow-2xl', 'opacity-95');
+                });
+                if (!commit || toIdx === fromIdx) return;
+
+                const newList = activeExercises.map(ex => ({ ...ex }));
+                const [moved] = newList.splice(fromIdx, 1);
+                newList.splice(toIdx, 0, moved);
+
+                if (!state.weekOrders) state.weekOrders = {};
+                if (!state.weekOrders[prog.id]) state.weekOrders[prog.id] = {};
+                if (!state.weekOrders[prog.id][state.week]) state.weekOrders[prog.id][state.week] = {};
+                state.weekOrders[prog.id][state.week][state.dayIndex] = newList;
+
+                const dl = state.logs?.[prog.id]?.[state.week]?.[state.dayIndex];
+                if (Array.isArray(dl) && dl.length > Math.max(fromIdx, toIdx)) {
+                  const [movedLog] = dl.splice(fromIdx, 1);
+                  dl.splice(toIdx, 0, movedLog);
+                }
+                pendingOrderBannerKey = `${prog.id}_${state.week}_${state.dayIndex}`;
+                saveState();
+                renderWorkoutView();
+              }, 165);
+            };
+
+            const onUp = () => finishDrag(true);
+            const onCancel = () => finishDrag(false);
+
+            handle.addEventListener('pointermove', onMove);
+            handle.addEventListener('pointerup', onUp);
+            handle.addEventListener('pointercancel', onCancel);
+          });
         });
       }
 
@@ -3931,6 +4200,7 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
           subs: state.subs,
           videos: state.videos,
           customDays: state.customDays,
+          weekOrders: state.weekOrders || {},
           customPrograms: state.customPrograms,
           daySchedules: state.daySchedules,
           smartRest: state.smartRest,
@@ -4120,8 +4390,49 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
         { id: 'emerald', label: 'Emerald', swatch: '#10b981' },
         { id: 'purple', label: 'Purple', swatch: '#a855f7' },
         { id: 'orange', label: 'Orange', swatch: '#f97316' },
-        { id: 'rose', label: 'Rose', swatch: '#f43f5e' }
+        { id: 'rose', label: 'Rose', swatch: '#f43f5e' },
+        { id: 'cyan', label: 'Cyan', swatch: '#06b6d4' },
+        { id: 'amber', label: 'Amber', swatch: '#f59e0b' },
+        { id: 'indigo', label: 'Indigo', swatch: '#6366f1' },
+        { id: 'teal', label: 'Teal', swatch: '#14b8a6' }
       ];
+
+      function openFeaturesModal() {
+        const items = [
+          { icon: 'dumbbell', title: 'Clean Set Logging', desc: 'Track weight, reps, notes, and BW± lifts. Checking off empty reps fills the top of the range.' },
+          { icon: 'trending-up', title: 'One-Tap Carry-Over & +5 lb', desc: 'Copy last week directly, or tap +5 lb (+2.5 kg) to pre-fill increased weights only.' },
+          { icon: 'circle-dot', title: 'Smart Resistance Bands', desc: 'Abbreviated color bands, stacking, assisted or resisted mode, and a custom band rack.' },
+          { icon: 'flame', title: 'Warmup Ramp', desc: 'Editable percentage steps rounded to the nearest 5 from your working weight.' },
+          { icon: 'grip-vertical', title: 'Drag-and-Drop Reorder', desc: 'Drag exercises with touch or mouse; save for this week only or all future workouts.' },
+          { icon: 'calculator', title: 'Barbell Plate Calculator', desc: 'Visual sleeve showing plates heaviest-to-lightest from the collar outward.' },
+          { icon: 'timer', title: 'Drift-Proof Rest Timer', desc: 'Timestamp-accurate countdown, auto-start on set entry, chime, vibrate, and Wake Lock.' },
+          { icon: 'play-circle', title: 'Video Demos & Swaps', desc: 'One-tap form cues, custom YouTube links, and same-muscle-group substitutes.' },
+          { icon: 'archive', title: 'Cycle Archiving', desc: 'Start a fresh cycle anytime while keeping past cycles in Overview and Progress charts.' },
+          { icon: 'shield-check', title: 'Private & Offline-Ready', desc: 'Every user keeps isolated browser data, with CSV export and full JSON backup/restore.' }
+        ];
+        openModal({
+          title: 'GetHuge Features',
+          bodyHtml: `
+            <div class="space-y-2 max-h-[60vh] overflow-y-auto pr-0.5">
+              ${items.map(it => `
+                <div class="flex items-start gap-3 px-3 py-2.5 rounded-xl bg-zinc-800/60 border border-zinc-800">
+                  <div class="w-7 h-7 rounded-lg bg-red-500/15 text-red-400 flex items-center justify-center shrink-0 mt-0.5">
+                    <i data-lucide="${it.icon}" class="w-3.5 h-3.5"></i>
+                  </div>
+                  <div class="min-w-0">
+                    <div class="text-xs font-bold text-zinc-100">${it.title}</div>
+                    <div class="text-[11px] text-zinc-400 leading-snug mt-0.5">${it.desc}</div>
+                  </div>
+                </div>`).join('')}
+            </div>
+          `,
+          actions: [
+            { label: 'Back', className: 'px-4 py-2 rounded-xl border border-zinc-700 text-zinc-200 text-xs sm:text-sm font-semibold hover:bg-zinc-800 cursor-pointer', onClick: () => openAppearanceModal() },
+            { label: 'Close', className: 'px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-bold cursor-pointer' }
+          ]
+        });
+        lucide.createIcons();
+      }
 
       function applyThemeAndAccent() {
         document.documentElement.dataset.theme = state.theme === 'light' ? 'light' : 'dark';
@@ -4154,7 +4465,7 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
             </div>
             <div>
               <div class="text-xs font-bold uppercase tracking-wider text-zinc-400 mb-2">Accent Color</div>
-              <div class="grid grid-cols-3 gap-2">
+              <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 ${ACCENT_OPTIONS.map(opt => {
                   const active = (state.accent || 'red') === opt.id;
                   return `<button type="button" data-pick-accent="${opt.id}"
@@ -4168,6 +4479,16 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
                   </button>`;
                 }).join('')}
               </div>
+            </div>
+            <div class="pt-3 border-t border-zinc-800">
+              <button type="button" id="openFeaturesBtn"
+                class="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-zinc-800/80 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-100 text-xs sm:text-sm font-semibold transition cursor-pointer">
+                <span class="flex items-center gap-2">
+                  <i data-lucide="sparkles" class="w-4 h-4 text-red-400"></i>
+                  <span>Features Guide</span>
+                </span>
+                <i data-lucide="chevron-right" class="w-4 h-4 text-zinc-400"></i>
+              </button>
             </div>
           </div>
         `;
@@ -4192,6 +4513,8 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
               bindAppearance();
             });
           });
+          const fBtn = document.getElementById('openFeaturesBtn');
+          if (fBtn) fBtn.addEventListener('click', openFeaturesModal);
         };
 
         openModal({
@@ -4381,6 +4704,10 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
           }
         });
       }
+
+      ['gesturestart', 'gesturechange', 'gestureend'].forEach((evt) => {
+        document.addEventListener(evt, (e) => e.preventDefault(), { passive: false });
+      });
 
       switchTab(state.activeTab || 'workout');
     }
