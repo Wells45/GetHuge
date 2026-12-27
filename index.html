@@ -2800,8 +2800,8 @@
                 <i data-lucide="play-circle" class="w-3.5 h-3.5 ${state.videos && state.videos[ex.name.toLowerCase().trim()] ? 'text-red-400' : ''}"></i>
                 <span class="hidden sm:inline">Demo</span>
               </button>
-              <button type="button" data-drag-ex="${exIdx}" aria-label="Drag to reorder ${escapeHtml(ex.name)}" title="Drag to reorder"
-                style="touch-action: none;"
+              <button type="button" data-drag-ex="${exIdx}" aria-label="Hold to drag and reorder ${escapeHtml(ex.name)}" title="Hold to drag & reorder"
+                style="touch-action: pan-y; -webkit-touch-callout: none;"
                 class="drag-handle-btn p-1.5 rounded-lg border border-zinc-800 hover:border-zinc-600 bg-zinc-800/60 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 transition cursor-grab active:cursor-grabbing select-none">
                 <i data-lucide="grip-vertical" class="w-4 h-4 pointer-events-none"></i>
               </button>
@@ -3257,45 +3257,47 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
         });
       }
 
-      // Pointer-based Drag & Drop with auto-scroll & live snap-into-place
+      // Pointer-based Drag & Drop with long-press on touch, auto-scroll & live snap-into-place
       const cardsList = document.getElementById('exerciseCardsList');
       if (cardsList) {
+        const LONG_PRESS_MS = 280;
+        const MOVE_CANCEL_PX = 8;
         cardsList.querySelectorAll('.drag-handle-btn').forEach(handle => {
+          handle.addEventListener('contextmenu', (e) => e.preventDefault());
           handle.addEventListener('pointerdown', (e) => {
             if (e.button !== undefined && e.button !== 0) return;
-            e.preventDefault();
             const fromIdx = parseInt(handle.dataset.dragEx, 10);
             const cards = Array.from(cardsList.querySelectorAll('article[data-ex-card]'));
             const dragCard = cards[fromIdx];
             if (!dragCard || cards.length < 2) return;
 
-            handle.setPointerCapture(e.pointerId);
-            const startClientY = e.clientY;
-            const startScrollY = window.scrollY;
+            const isMouse = e.pointerType === 'mouse';
+            if (isMouse) e.preventDefault();
+
+            const pointerId = e.pointerId;
+            const downClientX = e.clientX;
+            const downClientY = e.clientY;
+            let startClientY = e.clientY;
+            let startScrollY = window.scrollY;
             let lastClientY = e.clientY;
             let toIdx = fromIdx;
             let autoScrollRaf = null;
+            let longPressTimer = null;
+            let active = false;
             let committed = false;
+            let cardRects = null;
+            let dragGap = 16;
+            let shiftDist = 0;
 
-            const cardRects = cards.map(c => c.getBoundingClientRect());
-            const dragGap = cards.length > 1
-              ? Math.max(16, (cardRects[1].top - cardRects[0].bottom) || 16)
-              : 16;
-            const shiftDist = cardRects[fromIdx].height + dragGap;
-
-            cards.forEach((c, i) => {
-              if (i !== fromIdx) c.style.transition = 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)';
-            });
-            dragCard.style.zIndex = '40';
-            dragCard.style.transition = 'none';
-            dragCard.classList.add('ring-2', 'ring-red-500', 'shadow-2xl', 'opacity-95');
+            const blockTouchScroll = (ev) => {
+              if (active) ev.preventDefault();
+            };
 
             const applyLayout = () => {
               const scrollDelta = window.scrollY - startScrollY;
               const dy = (lastClientY - startClientY) + scrollDelta;
               dragCard.style.transform = `translateY(${dy}px) scale(1.015)`;
 
-              // Compute target slot from dragged card's current center in document coords
               const dragCenter = cardRects[fromIdx].top + startScrollY + dy + cardRects[fromIdx].height / 2;
               let newTo = fromIdx;
               for (let i = 0; i < cards.length; i++) {
@@ -3310,7 +3312,6 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
               }
               toIdx = newTo;
 
-              // Slide neighboring cards smoothly out of the way to preview snap slot
               cards.forEach((c, i) => {
                 if (i === fromIdx) return;
                 if (fromIdx < toIdx && i > fromIdx && i <= toIdx) {
@@ -3324,7 +3325,7 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
             };
 
             const autoScrollStep = () => {
-              if (committed) return;
+              if (committed || !active) return;
               const topZone = 110;
               const botZone = window.innerHeight - 130;
               let speed = 0;
@@ -3340,22 +3341,51 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
               }
               autoScrollRaf = requestAnimationFrame(autoScrollStep);
             };
-            autoScrollRaf = requestAnimationFrame(autoScrollStep);
 
-            const onMove = (ev) => {
-              lastClientY = ev.clientY;
+            const activateDrag = () => {
+              if (committed || active) return;
+              active = true;
+              startClientY = lastClientY;
+              startScrollY = window.scrollY;
+              handle.style.touchAction = 'none';
+              try { handle.setPointerCapture(pointerId); } catch (_) {}
+              if (navigator.vibrate) {
+                try { navigator.vibrate(25); } catch (_) {}
+              }
+
+              cardRects = cards.map(c => c.getBoundingClientRect());
+              dragGap = cards.length > 1
+                ? Math.max(16, (cardRects[1].top - cardRects[0].bottom) || 16)
+                : 16;
+              shiftDist = cardRects[fromIdx].height + dragGap;
+
+              cards.forEach((c, i) => {
+                if (i !== fromIdx) c.style.transition = 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)';
+              });
+              dragCard.style.zIndex = '40';
+              dragCard.style.transition = 'none';
+              dragCard.classList.add('ring-2', 'ring-red-500', 'shadow-2xl', 'opacity-95');
               applyLayout();
+              autoScrollRaf = requestAnimationFrame(autoScrollStep);
+            };
+
+            const cleanupListeners = () => {
+              if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; }
+              if (autoScrollRaf) { cancelAnimationFrame(autoScrollRaf); autoScrollRaf = null; }
+              handle.style.touchAction = 'pan-y';
+              document.removeEventListener('pointermove', onMove);
+              document.removeEventListener('pointerup', onUp);
+              document.removeEventListener('pointercancel', onCancel);
+              document.removeEventListener('touchmove', blockTouchScroll, { passive: false });
             };
 
             const finishDrag = (commit) => {
               if (committed) return;
               committed = true;
-              if (autoScrollRaf) cancelAnimationFrame(autoScrollRaf);
-              handle.removeEventListener('pointermove', onMove);
-              handle.removeEventListener('pointerup', onUp);
-              handle.removeEventListener('pointercancel', onCancel);
+              const wasActive = active;
+              cleanupListeners();
+              if (!wasActive) return;
 
-              // Calculate exact snap offset in document coords
               let snapOffset = 0;
               if (commit && toIdx !== fromIdx) {
                 if (toIdx > fromIdx) {
@@ -3397,12 +3427,38 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
               }, 165);
             };
 
-            const onUp = () => finishDrag(true);
-            const onCancel = () => finishDrag(false);
+            const onMove = (ev) => {
+              if (ev.pointerId !== pointerId) return;
+              lastClientY = ev.clientY;
+              if (!active) {
+                const movedDist = Math.hypot(ev.clientX - downClientX, ev.clientY - downClientY);
+                if (movedDist > MOVE_CANCEL_PX) {
+                  finishDrag(false);
+                }
+                return;
+              }
+              applyLayout();
+            };
 
-            handle.addEventListener('pointermove', onMove);
-            handle.addEventListener('pointerup', onUp);
-            handle.addEventListener('pointercancel', onCancel);
+            const onUp = (ev) => {
+              if (ev.pointerId !== pointerId) return;
+              finishDrag(true);
+            };
+            const onCancel = (ev) => {
+              if (ev.pointerId !== pointerId) return;
+              finishDrag(false);
+            };
+
+            document.addEventListener('pointermove', onMove);
+            document.addEventListener('pointerup', onUp);
+            document.addEventListener('pointercancel', onCancel);
+            document.addEventListener('touchmove', blockTouchScroll, { passive: false });
+
+            if (isMouse) {
+              activateDrag();
+            } else {
+              longPressTimer = setTimeout(activateDrag, LONG_PRESS_MS);
+            }
           });
         });
       }
