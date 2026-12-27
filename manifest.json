@@ -1,0 +1,24 @@
+{
+  "name": "GetHuge Workout Tracker",
+  "short_name": "GetHuge",
+  "description": "8-week progressive overload workout tracker with exercise swaps, plate calculator, rest timer, and Google Sheets sync.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#dc2626",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
