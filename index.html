@@ -183,9 +183,18 @@
       <div class="flex items-center justify-between gap-3 h-16">
         <!-- Brand -->
         <div class="flex items-center gap-2.5 shrink-0">
-          <button id="brandCustomizeBtn" type="button" aria-label="Customize theme and accent color" title="Theme & Accent Color"
-            class="w-9 h-9 rounded-xl bg-red-600 hover:bg-red-500 text-white flex items-center justify-center shrink-0 shadow-sm transition active:scale-95 cursor-pointer">
-            <i data-lucide="dumbbell" class="w-5 h-5"></i>
+          <button id="brandCustomizeBtn" type="button" aria-label="Themes and Features Guide" title="Themes & Features Guide"
+            class="relative w-9 h-9 rounded-xl bg-red-600 hover:bg-red-500 text-white flex items-center justify-center shrink-0 shadow-sm transition active:scale-95 cursor-pointer">
+            <svg viewBox="18 28 64 44" class="w-6 h-6" fill="currentColor" aria-hidden="true">
+              <rect x="32" y="46.6" width="36" height="6.8" rx="2.4" />
+              <circle cx="24.5" cy="50" r="3.4" />
+              <circle cx="75.5" cy="50" r="3.4" />
+              <rect x="31.6" y="32" width="7.8" height="36" rx="2.5" />
+              <rect x="60.6" y="32" width="7.8" height="36" rx="2.5" />
+              <rect x="23.3" y="37.5" width="5.8" height="25" rx="1.9" />
+              <rect x="70.9" y="37.5" width="5.8" height="25" rx="1.9" />
+            </svg>
+            <span id="featuresNotifyDot" class="hidden absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-zinc-900 pointer-events-none" aria-hidden="true"></span>
           </button>
           <div class="leading-tight truncate">
             <div class="font-bold text-white text-base tracking-tight">GetHuge</div>
@@ -838,6 +847,8 @@
       const origEx = activeExercises[exIdx];
       const eff = getEffectiveExercise(programId, week, dayIndex, exIdx, origEx);
       const eb = getEffectiveBandForEntry(programId, week, dayIndex, exIdx);
+      const dayLogRef = ensureDayLog(programId, week, dayIndex, activeExercises);
+      const currentSetsCount = dayLogRef[exIdx]?.sets?.length || 1;
       openModal({
         title: eff.name,
         bodyHtml: `
@@ -857,6 +868,16 @@
               <i data-lucide="pencil" class="w-4 h-4 text-zinc-300"></i>
               <span>Edit Exercise Target</span>
             </button>
+            <div class="grid grid-cols-2 gap-1.5 pt-0.5">
+              <button type="button" id="exMenuAddSet" class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-800/80 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-100 text-xs font-semibold transition cursor-pointer">
+                <i data-lucide="plus" class="w-3.5 h-3.5 text-red-400"></i>
+                <span>Add Set</span>
+              </button>
+              <button type="button" id="exMenuRemoveSet" ${currentSetsCount <= 1 ? 'disabled' : ''} class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-800/80 hover:bg-red-500/15 border border-zinc-700/80 hover:border-red-500/40 text-zinc-300 hover:text-red-300 disabled:opacity-35 disabled:cursor-not-allowed text-xs font-semibold transition cursor-pointer">
+                <i data-lucide="minus" class="w-3.5 h-3.5"></i>
+                <span>Remove Set</span>
+              </button>
+            </div>
             <button type="button" id="exMenuRemove" class="w-full flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-zinc-800/40 hover:bg-red-500/15 border border-zinc-800 hover:border-red-500/40 text-zinc-400 hover:text-red-300 text-xs font-semibold transition cursor-pointer mt-1">
               <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
               <span>Remove Exercise</span>
@@ -868,6 +889,22 @@
         ]
       });
 
+      document.getElementById('exMenuAddSet').addEventListener('click', () => {
+        const sets = dayLogRef[exIdx].sets;
+        const prev = sets[sets.length - 1];
+        sets.push({ weight: prev ? prev.weight : '', reps: '', done: false });
+        saveState();
+        renderWorkoutView();
+        openExerciseMenuModal(programId, week, dayIndex, exIdx, activeExercises);
+      });
+      document.getElementById('exMenuRemoveSet').addEventListener('click', () => {
+        const sets = dayLogRef[exIdx].sets;
+        if (sets.length <= 1) return;
+        sets.pop();
+        saveState();
+        renderWorkoutView();
+        openExerciseMenuModal(programId, week, dayIndex, exIdx, activeExercises);
+      });
       document.getElementById('exMenuSwap').addEventListener('click', () => openSwapModal(programId, week, dayIndex, exIdx, origEx));
       document.getElementById('exMenuBand').addEventListener('click', () => openBandModal(programId, week, dayIndex, exIdx, eff.name));
       document.getElementById('exMenuEdit').addEventListener('click', () => openEditExerciseModal(programId, dayIndex, exIdx));
@@ -1031,6 +1068,7 @@
         warmupPcts: { w1: 50, w2: 75, w3: 100 },
         theme: 'dark',
         accent: 'red',
+        seenFeatures: [],
         // Ordered lightest -> heaviest
         bandRack: ['Yellow', 'Red', 'Green', 'Purple', 'Black', 'Blue', 'Orange', 'Gray'],
         // subs[programId][week|'all'][dayIndex][exIdx] = 'Substitute Exercise Name'
@@ -2999,20 +3037,36 @@
         const hasNumericPrevWeight = !prevBand && prevSets && prevSets.some(ps => parseWeightForMath(ps.weight).valid && String(ps.weight).trim() !== '' && String(ps.weight).trim().toUpperCase() !== 'BW');
         const prevBadge = prevSets
           ? (() => {
-              const summaryTxt = prevBand
-                ? `${prevBand.label} · ${prevSets.map(s => (s.reps !== '' ? s.reps : '—')).join(', ')}`
-                : `${formatSetSummary(prevSets)}`;
-              return `<div class="mt-1.5 flex flex-col items-start gap-1.5">
+              let summaryHtml = '';
+              if (prevBand) {
+                const bandDots = (prevBand.bands || []).map(l => `<span class="w-2.5 h-2.5 rounded-full shrink-0 inline-block ${getBandInfo(l).dot}"></span>`).join('');
+                const pairs = prevSets.map(s => {
+                  const r = s.reps !== '' && s.reps !== undefined ? s.reps : '—';
+                  const sb = normalizeBandList(s.bands || s.band);
+                  const lbl = sb.length ? formatBandList(sb) : prevBand.label;
+                  return `${escapeHtml(lbl)}×${escapeHtml(r)}`;
+                }).join(', ');
+                summaryHtml = `<span class="inline-flex items-center gap-1">${bandDots}</span><strong class="text-white truncate">${pairs}</strong>`;
+              } else {
+                const pairs = prevSets.map(s => {
+                  const w = (s.weight !== '' && s.weight !== undefined) ? String(s.weight).trim() : '—';
+                  const r = (s.reps !== '' && s.reps !== undefined) ? String(s.reps).trim() : '—';
+                  return `${escapeHtml(w)}×${escapeHtml(r)}`;
+                }).join(', ');
+                summaryHtml = `<strong class="text-white truncate">${pairs}</strong>`;
+              }
+              return `<div class="flex items-center gap-2 pb-1">
                 <button type="button" data-copy-prev="${exIdx}" title="Copy last week's sets"
-                  class="copy-prev-btn text-[11px] text-zinc-300 hover:text-red-300 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-zinc-800/70 hover:bg-red-500/15 border border-zinc-700/70 hover:border-red-500/40 transition cursor-pointer">
-                  <i data-lucide="copy" class="w-3 h-3 text-red-400 shrink-0"></i>
-                  <span class="font-semibold text-zinc-400">${escapeHtml(prevInfo.label)}:</span>
-                  <span>${escapeHtml(summaryTxt)}</span>
+                  class="copy-prev-btn flex-1 min-w-0 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-zinc-800/80 hover:bg-zinc-800 border border-zinc-700 hover:border-red-500/40 text-xs font-semibold text-zinc-300 tabular-nums transition cursor-pointer">
+                  <span class="flex items-center gap-1.5 min-w-0 truncate">
+                    <span class="text-zinc-400 shrink-0">Last:</span>
+                    ${summaryHtml}
+                  </span>
+                  <i data-lucide="copy" class="w-3.5 h-3.5 text-zinc-500 shrink-0"></i>
                 </button>
                 ${hasNumericPrevWeight ? `<button type="button" data-overload-prev="${exIdx}" title="Add ${overloadLabel} to last week's weights (leaves reps blank)"
-                  class="overload-prev-btn text-[11px] font-bold text-emerald-300 hover:text-emerald-200 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 hover:border-emerald-400/50 transition cursor-pointer">
-                  <i data-lucide="trending-up" class="w-3 h-3 shrink-0"></i>
-                  <span>${overloadLabel}</span>
+                  class="overload-prev-btn px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-bold tabular-nums shrink-0 transition cursor-pointer">
+                  ${overloadLabel}
                 </button>` : ''}
               </div>`;
             })()
@@ -3026,7 +3080,7 @@
 
         const setsHtml = entry.sets.map((s, sIdx) => {
           const isExtra = sIdx >= ex.sets;
-          return `<div class="grid grid-cols-[44px_1fr_1fr_44px] sm:grid-cols-[54px_1fr_1fr_48px_32px] gap-2 items-center ${s.done ? 'opacity-90' : ''}">
+          return `<div class="grid grid-cols-[44px_1fr_1fr_44px] sm:grid-cols-[54px_1fr_1fr_48px] gap-2 items-center ${s.done ? 'opacity-90' : ''}">
             <div class="text-xs font-bold text-zinc-500 text-center">Set ${sIdx + 1}</div>
             <div class="relative">
               ${hasActiveBand ? (() => {
@@ -3068,12 +3122,6 @@
               }">
               <i data-lucide="check" class="w-4 h-4"></i>
             </button>
-            <div class="hidden sm:flex justify-center">
-              ${entry.sets.length > 1 ? `<button type="button" data-ex="${exIdx}" data-set="${sIdx}" aria-label="Remove set ${sIdx + 1}" title="Remove set"
-                class="remove-set-btn p-1.5 text-zinc-500 hover:text-red-300 rounded-lg hover:bg-red-500/15 transition cursor-pointer">
-                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-              </button>` : ''}
-            </div>
           </div>`;
         }).join('');
 
@@ -3095,11 +3143,8 @@
                     ${modeTxt}${activeBandObj.inherited ? ' ↺' : ''}
                   </button>`;
                 })() : ''}
-                ${ex.isSubstituted ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30" title="Substituted for ${escapeHtml(ex.originalName)}">Subbed</span>` : ''}
                 ${allDone ? '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"><i data-lucide="check-circle-2" class="w-3 h-3"></i>Done</span>' : ''}
               </div>
-              ${ex.isSubstituted ? `<div class="text-[11px] text-amber-300 mt-0.5">Original: ${escapeHtml(ex.originalName)}</div>` : ''}
-              ${prevBadge}
               ${sheetNote}
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
@@ -3121,7 +3166,8 @@
           </div>
 
           <div class="p-4 sm:p-5 space-y-2.5">
-            <div class="grid grid-cols-[44px_1fr_1fr_44px] sm:grid-cols-[54px_1fr_1fr_48px_32px] gap-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 px-1">
+            ${prevBadge}
+            <div class="grid grid-cols-[44px_1fr_1fr_44px] sm:grid-cols-[54px_1fr_1fr_48px] gap-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 px-1">
               <div class="text-center">Set</div>
               <div class="text-center">${hasActiveBand ? 'Band' : `Weight (${escapeHtml(state.unit)})`}</div>
               <div class="text-center">Reps (${escapeHtml(ex.reps)})</div>
@@ -3131,14 +3177,6 @@
             ${setsHtml}
             <div class="pt-2 flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-1.5">
-                <button type="button" data-ex="${exIdx}"
-                  class="add-set-btn inline-flex items-center gap-1 text-xs font-semibold text-red-400 hover:text-red-300 px-2 py-1 rounded-lg hover:bg-red-500/10 transition cursor-pointer">
-                  <i data-lucide="plus" class="w-3.5 h-3.5"></i> Add Set
-                </button>
-                ${entry.sets.length > 1 ? `<button type="button" data-ex="${exIdx}"
-                  class="remove-last-set-btn inline-flex items-center gap-1 text-xs font-semibold text-zinc-400 hover:text-red-300 px-2 py-1 rounded-lg hover:bg-red-500/10 transition cursor-pointer">
-                  <i data-lucide="minus" class="w-3.5 h-3.5"></i> Remove Set
-                </button>` : ''}
                 ${isBodyweightStyle(ex.name) ? `<button type="button" data-bw-ex="${exIdx}"
                   class="fill-bw-btn inline-flex items-center gap-1 text-[11px] font-bold text-zinc-300 hover:text-white px-2 py-1 rounded-lg border border-zinc-700 bg-zinc-800 hover:border-red-500/50 transition cursor-pointer"
                   title="Fill empty sets with BW (use BW+25 for weighted or -40 for assisted)">
@@ -3218,7 +3256,7 @@
               <div class="flex items-center gap-1.5">
                 <input id="warmupWeightInput" type="number" step="0.5" min="0" inputmode="decimal"
                   value="${escapeHtml(warmupBase)}"
-                  placeholder="185"
+                  placeholder="0"
                   class="w-24 px-3 py-1.5 rounded-lg border border-zinc-700 bg-zinc-800 text-white text-xs sm:text-sm font-bold text-center tabular-nums focus:outline-none focus:ring-2 focus:ring-red-500" />
                 <span class="text-xs font-semibold text-zinc-400">${escapeHtml(state.unit)}</span>
               </div>
@@ -4784,33 +4822,56 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
         { id: 'teal', label: 'Teal', swatch: '#14b8a6' }
       ];
 
+      const FEATURES_LIST = [
+        { id: 'set_logging', icon: 'dumbbell', title: 'Clean Set Logging', desc: 'Track weight, reps, notes, and BW± lifts. Add or remove sets in each card’s ⋯ menu; empty reps auto-fill the top of the range.' },
+        { id: 'split_last_week', icon: 'trending-up', title: 'Split Last-Week Bar & +5 lb', desc: 'Shows last week per set (e.g. 75×7, 75×6). Tap to copy, or tap +5 lb (+2.5 kg) to bump weight only.' },
+        { id: 'file_import', icon: 'file-up', title: 'Custom Programs & File Import', desc: 'Build splits with library or custom exercises (including Abs), or autofill from .csv, .json, or .txt files.' },
+        { id: 'bands', icon: 'circle-dot', title: 'Smart Resistance Bands', desc: 'Color-locked band dots, stacking, assisted or resisted mode, and a custom band rack.' },
+        { id: 'warmup_rows', icon: 'flame', title: 'Warmup Ramp Rows', desc: 'Clean W1/W2/W3 rows with editable % rounded to the nearest 5. Auto-collapses and resets on app close.' },
+        { id: 'drag_reorder', icon: 'grip-vertical', title: 'Long-Press Drag Reorder', desc: 'Hold the drag handle on mobile (or drag on desktop) to reorder; save for this week or future workouts.' },
+        { id: 'plate_calc', icon: 'calculator', title: 'Barbell Plate Calculator', desc: 'Visual sleeve showing plates heaviest-to-lightest from the collar outward.' },
+        { id: 'rest_timer', icon: 'timer', title: 'Drift-Proof Rest Timer', desc: 'Timestamp-accurate countdown, auto-start on set entry, chime fallback, notifications, vibrate, and Wake Lock.' },
+        { id: 'demos_swaps', icon: 'play-circle', title: 'Video Demos & Swaps', desc: 'One-tap form cues, custom YouTube links, and clean same-muscle-group substitutes.' },
+        { id: 'cycle_archive', icon: 'archive', title: 'Cycle Archiving & Charts', desc: 'Start a fresh cycle anytime while keeping past cycles in Overview and Progress strength charts.' },
+        { id: 'themes_mobile', icon: 'palette', title: 'Themes & Mobile Polish', desc: 'Dark/Light mode, 10 accent colors, zoom-locked mobile inputs, and an always-visible 4-tab bar.' },
+        { id: 'offline_backup', icon: 'shield-check', title: 'Private & Offline-Ready', desc: 'Every user keeps isolated browser data, with CSV export and full JSON backup/restore.' }
+      ];
+
+      function getUnseenFeatureCount() {
+        const seen = new Set(Array.isArray(state.seenFeatures) ? state.seenFeatures : []);
+        return FEATURES_LIST.filter(f => !seen.has(f.id)).length;
+      }
+
+      function updateFeaturesDot() {
+        const dot = document.getElementById('featuresNotifyDot');
+        if (!dot) return;
+        dot.classList.toggle('hidden', getUnseenFeatureCount() === 0);
+      }
+
       function openFeaturesModal() {
-        const items = [
-          { icon: 'dumbbell', title: 'Clean Set Logging', desc: 'Track weight, reps, notes, and BW± lifts. Checking off empty reps fills the top of the range.' },
-          { icon: 'trending-up', title: 'One-Tap Carry-Over & +5 lb', desc: 'Copy last week directly, or tap +5 lb (+2.5 kg) to pre-fill increased weights only.' },
-          { icon: 'circle-dot', title: 'Smart Resistance Bands', desc: 'Abbreviated color bands, stacking, assisted or resisted mode, and a custom band rack.' },
-          { icon: 'flame', title: 'Warmup Ramp', desc: 'Editable percentage steps rounded to the nearest 5 from your working weight.' },
-          { icon: 'grip-vertical', title: 'Drag-and-Drop Reorder', desc: 'Drag exercises with touch or mouse; save for this week only or all future workouts.' },
-          { icon: 'calculator', title: 'Barbell Plate Calculator', desc: 'Visual sleeve showing plates heaviest-to-lightest from the collar outward.' },
-          { icon: 'timer', title: 'Drift-Proof Rest Timer', desc: 'Timestamp-accurate countdown, auto-start on set entry, chime, vibrate, and Wake Lock.' },
-          { icon: 'play-circle', title: 'Video Demos & Swaps', desc: 'One-tap form cues, custom YouTube links, and same-muscle-group substitutes.' },
-          { icon: 'archive', title: 'Cycle Archiving', desc: 'Start a fresh cycle anytime while keeping past cycles in Overview and Progress charts.' },
-          { icon: 'shield-check', title: 'Private & Offline-Ready', desc: 'Every user keeps isolated browser data, with CSV export and full JSON backup/restore.' }
-        ];
+        const seen = new Set(Array.isArray(state.seenFeatures) ? state.seenFeatures : []);
+        const unseenIds = new Set(FEATURES_LIST.filter(f => !seen.has(f.id)).map(f => f.id));
+        const hadAllSeen = unseenIds.size === 0;
         openModal({
           title: 'GetHuge Features',
           bodyHtml: `
             <div class="space-y-2 max-h-[60vh] overflow-y-auto pr-0.5">
-              ${items.map(it => `
-                <div class="flex items-start gap-3 px-3 py-2.5 rounded-xl bg-zinc-800/60 border border-zinc-800">
-                  <div class="w-7 h-7 rounded-lg bg-red-500/15 text-red-400 flex items-center justify-center shrink-0 mt-0.5">
+              ${FEATURES_LIST.map(it => {
+                const isNew = !hadAllSeen && unseenIds.has(it.id);
+                return `
+                <div class="flex items-start gap-3 px-3 py-2.5 rounded-xl border ${isNew ? 'bg-emerald-500/10 border-emerald-500/40' : 'bg-zinc-800/60 border-zinc-800'}">
+                  <div class="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${isNew ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/15 text-red-400'}">
                     <i data-lucide="${it.icon}" class="w-3.5 h-3.5"></i>
                   </div>
-                  <div class="min-w-0">
-                    <div class="text-xs font-bold text-zinc-100">${it.title}</div>
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="text-xs font-bold text-zinc-100">${it.title}</span>
+                      ${isNew ? '<span class="px-1.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[9px] font-bold uppercase tracking-wide leading-none">New</span>' : ''}
+                    </div>
                     <div class="text-[11px] text-zinc-400 leading-snug mt-0.5">${it.desc}</div>
                   </div>
-                </div>`).join('')}
+                </div>`;
+              }).join('')}
             </div>
           `,
           actions: [
@@ -4818,6 +4879,9 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
             { label: 'Close', className: 'px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-bold cursor-pointer' }
           ]
         });
+        state.seenFeatures = FEATURES_LIST.map(f => f.id);
+        saveState();
+        updateFeaturesDot();
         lucide.createIcons();
       }
 
@@ -4878,6 +4942,7 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
                 <span class="flex items-center gap-2">
                   <i data-lucide="sparkles" class="w-4 h-4 text-red-400"></i>
                   <span>Features Guide</span>
+                  ${getUnseenFeatureCount() > 0 ? `<span class="px-1.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold leading-none">${getUnseenFeatureCount()} New</span>` : ''}
                 </span>
                 <i data-lucide="chevron-right" class="w-4 h-4 text-zinc-400"></i>
               </button>
@@ -5051,6 +5116,7 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
             if (s.weekOrders && typeof s.weekOrders === 'object') state.weekOrders = s.weekOrders;
             if (s.theme === 'dark' || s.theme === 'light') state.theme = s.theme;
             if (typeof s.accent === 'string' && s.accent) state.accent = s.accent;
+            if (Array.isArray(s.seenFeatures)) state.seenFeatures = s.seenFeatures;
             if (s.totalWeeks) state.totalWeeks = Math.max(8, parseInt(s.totalWeeks, 10) || 8);
             if (s.programId && getAllPrograms().some(p => p.id === s.programId)) state.programId = s.programId;
             saveState();
@@ -5122,6 +5188,7 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
         document.querySelectorAll('details[open]').forEach(d => d.removeAttribute('open'));
       };
 
+      updateFeaturesDot();
       resetWarmupState(true);
       switchTab('workout');
 
