@@ -4,12 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>GetHuge — Workout Tracker</title>
-  <meta name="theme-color" content="#09090b" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="GetHuge" />
-  <link rel="manifest" href="manifest.json" />
-  <link rel="apple-touch-icon" href="icon-192.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -198,7 +192,7 @@
           </button>
           <div class="leading-tight truncate">
             <div class="font-bold text-white text-base tracking-tight">GetHuge</div>
-            <div id="headerSubtitle" class="text-[11px] text-zinc-400 font-medium hidden sm:block">8-Week Progression Tracker</div>
+            <div id="headerSubtitle" class="text-[11px] text-zinc-400 font-medium hidden sm:block">Get Comfortable Being Uncomfortable</div>
           </div>
         </div>
 
@@ -843,6 +837,143 @@
       return String(exName || '').toLowerCase().includes('band');
     }
 
+    function getNextSupersetLabel(exercises) {
+      const used = new Set((exercises || []).map(e => e && e.superset).filter(Boolean));
+      const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+      for (const ch of letters) {
+        if (!used.has(ch)) return ch;
+      }
+      return 'S' + (used.size + 1);
+    }
+
+    function cleanupSingletonSupersets(exercises) {
+      const counts = {};
+      (exercises || []).forEach(e => {
+        if (e && e.superset) counts[e.superset] = (counts[e.superset] || 0) + 1;
+      });
+      (exercises || []).forEach(e => {
+        if (e && e.superset && counts[e.superset] < 2) delete e.superset;
+      });
+    }
+
+    function moveExerciseAdjacent(programId, week, dayIndex, fromIdx, targetIdx) {
+      const list = ensureCustomDayCopy(programId, dayIndex);
+      if (fromIdx === targetIdx || fromIdx < 0 || targetIdx < 0 || fromIdx >= list.length || targetIdx >= list.length) return targetIdx;
+      const [movedEx] = list.splice(fromIdx, 1);
+      list.splice(targetIdx, 0, movedEx);
+      // Keep current week's log aligned with exercise order
+      const dl = state.logs?.[programId]?.[week]?.[dayIndex];
+      if (Array.isArray(dl) && dl.length > fromIdx) {
+        const [movedLog] = dl.splice(fromIdx, 1);
+        dl.splice(Math.min(targetIdx, dl.length), 0, movedLog);
+      }
+      // Keep current week's subs aligned if present
+      const subsDay = state.subs?.[programId]?.[week]?.[dayIndex];
+      if (subsDay && typeof subsDay === 'object') {
+        const updated = {};
+        const order = list.map((_, i) => i);
+        const oldOrder = Array.from({ length: list.length }, (_, i) => i);
+        const [movedIdx] = oldOrder.splice(fromIdx, 1);
+        oldOrder.splice(targetIdx, 0, movedIdx);
+        order.forEach(newI => {
+          const oldI = oldOrder[newI];
+          if (subsDay[oldI] !== undefined) updated[newI] = subsDay[oldI];
+        });
+        state.subs[programId][week][dayIndex] = updated;
+      }
+      return targetIdx;
+    }
+
+    function openSupersetModal(programId, week, dayIndex, exIdx, activeExercises) {
+      const curEx = activeExercises[exIdx];
+      const effCur = getEffectiveExercise(programId, week, dayIndex, exIdx, curEx);
+      const curGroup = curEx.superset || '';
+      const partners = activeExercises
+        .map((e, i) => ({ ex: e, idx: i, eff: getEffectiveExercise(programId, week, dayIndex, i, e) }))
+        .filter(item => item.idx !== exIdx);
+
+      const currentMembersHtml = curGroup ? `
+        <div class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-amber-300 uppercase tracking-wide">Superset ${escapeHtml(curGroup)}</span>
+            <button type="button" id="ssRemoveBtn"
+              class="text-xs font-semibold text-zinc-300 hover:text-red-300 px-2 py-1 rounded-lg bg-zinc-900/70 border border-zinc-700 hover:border-red-500/40 transition cursor-pointer">
+              Remove This Exercise
+            </button>
+          </div>
+          <div class="text-[11px] text-zinc-300">
+            Paired with: ${partners.filter(p => p.ex.superset === curGroup).map(p => escapeHtml(p.eff.name)).join(', ') || 'None'}
+          </div>
+        </div>
+      ` : '';
+
+      const listHtml = partners.filter(p => !curGroup || p.ex.superset !== curGroup).map(p => `
+        <button type="button" data-ss-pair="${p.idx}"
+          class="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-zinc-800/80 hover:bg-amber-500/15 border border-zinc-700/80 hover:border-amber-500/40 text-left transition cursor-pointer">
+          <div class="min-w-0">
+            <div class="text-xs sm:text-sm font-semibold text-zinc-100 truncate">${escapeHtml(p.eff.name)}</div>
+            <div class="text-[11px] text-zinc-400">${p.ex.sets} sets × ${escapeHtml(p.ex.reps)}${p.ex.superset ? ` · In Superset ${escapeHtml(p.ex.superset)}` : ''}</div>
+          </div>
+          <span class="text-[11px] font-bold text-amber-400 shrink-0">${curGroup ? 'Add' : 'Link'}</span>
+        </button>
+      `).join('');
+
+      openModal({
+        title: curGroup ? `Superset ${curGroup} · ${effCur.name}` : `Link Superset · ${effCur.name}`,
+        bodyHtml: `
+          <div class="space-y-3">
+            ${currentMembersHtml}
+            <p class="text-xs text-zinc-400">
+              ${curGroup ? 'Add another exercise to turn this into a tri-set or giant set.' : 'Pick an exercise to perform back-to-back with no rest between them. The paired card moves right below this one.'}
+            </p>
+            <div class="space-y-1.5 max-h-[48vh] overflow-y-auto pr-0.5">
+              ${listHtml || '<div class="text-xs text-zinc-500 text-center py-4">No other exercises available to link.</div>'}
+            </div>
+          </div>
+        `,
+        actions: [
+          { label: 'Back', className: 'px-4 py-2 rounded-xl border border-zinc-700 text-zinc-200 text-xs sm:text-sm font-semibold hover:bg-zinc-800 cursor-pointer', onClick: () => openExerciseMenuModal(programId, week, dayIndex, exIdx, getDayExercises(programId, dayIndex, week)) },
+          { label: 'Close', className: 'px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-bold cursor-pointer' }
+        ]
+      });
+
+      const removeBtn = document.getElementById('ssRemoveBtn');
+      if (removeBtn) {
+        removeBtn.addEventListener('click', () => {
+          const list = ensureCustomDayCopy(programId, dayIndex);
+          if (list[exIdx]) delete list[exIdx].superset;
+          cleanupSingletonSupersets(list);
+          saveState();
+          closeModal();
+          renderWorkoutView();
+          showToast('Removed from superset.', 'info');
+        });
+      }
+
+      document.querySelectorAll('[data-ss-pair]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const partnerIdx = parseInt(btn.dataset.ssPair, 10);
+          const list = ensureCustomDayCopy(programId, dayIndex);
+          const anchorEx = list[exIdx];
+          const partnerEx = list[partnerIdx];
+          if (!anchorEx || !partnerEx) return;
+          const groupLabel = anchorEx.superset || partnerEx.superset || getNextSupersetLabel(list);
+          anchorEx.superset = groupLabel;
+          partnerEx.superset = groupLabel;
+          // Move partner directly below anchor if it isn't already adjacent right after it
+          if (partnerIdx !== exIdx + 1) {
+            const targetIdx = partnerIdx < exIdx ? exIdx : exIdx + 1;
+            moveExerciseAdjacent(programId, week, dayIndex, partnerIdx, targetIdx);
+          }
+          cleanupSingletonSupersets(list);
+          saveState();
+          closeModal();
+          renderWorkoutView();
+          showToast(`Linked in Superset ${groupLabel}!`, 'success');
+        });
+      });
+    }
+
     function openExerciseMenuModal(programId, week, dayIndex, exIdx, activeExercises) {
       const origEx = activeExercises[exIdx];
       const eff = getEffectiveExercise(programId, week, dayIndex, exIdx, origEx);
@@ -867,6 +998,13 @@
             <button type="button" id="exMenuEdit" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl bg-zinc-800/80 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-100 text-sm font-semibold transition cursor-pointer">
               <i data-lucide="pencil" class="w-4 h-4 text-zinc-300"></i>
               <span>Edit Exercise Target</span>
+            </button>
+            <button type="button" id="exMenuSuperset" class="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-zinc-800/80 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-100 text-sm font-semibold transition cursor-pointer">
+              <span class="flex items-center gap-3">
+                <i data-lucide="link-2" class="w-4 h-4 text-amber-400"></i>
+                <span>Superset</span>
+              </span>
+              <span class="text-xs font-semibold ${origEx.superset ? 'text-amber-400' : 'text-zinc-400'}">${origEx.superset ? 'Superset ' + escapeHtml(origEx.superset) : 'Link'}</span>
             </button>
             <div class="grid grid-cols-2 gap-1.5 pt-0.5">
               <button type="button" id="exMenuAddSet" class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-800/80 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-100 text-xs font-semibold transition cursor-pointer">
@@ -908,6 +1046,7 @@
       document.getElementById('exMenuSwap').addEventListener('click', () => openSwapModal(programId, week, dayIndex, exIdx, origEx));
       document.getElementById('exMenuBand').addEventListener('click', () => openBandModal(programId, week, dayIndex, exIdx, eff.name));
       document.getElementById('exMenuEdit').addEventListener('click', () => openEditExerciseModal(programId, dayIndex, exIdx));
+      document.getElementById('exMenuSuperset').addEventListener('click', () => openSupersetModal(programId, week, dayIndex, exIdx, activeExercises));
       document.getElementById('exMenuRemove').addEventListener('click', () => {
         const list = ensureCustomDayCopy(programId, dayIndex);
         if (list.length <= 1) {
@@ -915,6 +1054,7 @@
           return;
         }
         const removed = list.splice(exIdx, 1)[0];
+        cleanupSingletonSupersets(list);
         const dl = state.logs?.[programId]?.[week]?.[dayIndex];
         if (dl && dl.length > exIdx) dl.splice(exIdx, 1);
         saveState();
@@ -1069,6 +1209,8 @@
         theme: 'dark',
         accent: 'red',
         seenFeatures: [],
+        onboardingCompleted: false,
+        programSelected: false,
         // Ordered lightest -> heaviest
         bandRack: ['Yellow', 'Red', 'Green', 'Purple', 'Black', 'Blue', 'Orange', 'Gray'],
         // subs[programId][week|'all'][dayIndex][exIdx] = 'Substitute Exercise Name'
@@ -1098,6 +1240,8 @@
         merged.warmupPcts = Object.assign({ w1: 50, w2: 75, w3: 100 }, parsed.warmupPcts || {});
         merged.totalWeeks = Math.max(8, parseInt(merged.totalWeeks, 10) || 8);
         if (merged.week > merged.totalWeeks) merged.week = merged.totalWeeks;
+        if (parsed.onboardingCompleted === undefined) merged.onboardingCompleted = true;
+        if (parsed.programSelected === undefined) merged.programSelected = true;
         return ensureSampleWeekOne(merged);
       } catch (e) {
         return ensureSampleWeekOne(defaultState());
@@ -1493,18 +1637,29 @@
                 <option value="">Select from library...</option>
                 ${buildExerciseDropdownHtml('all')}
               </select>
-              <div class="flex gap-2">
+              <div class="space-y-2">
                 <input id="cpExCustomInput" type="text" placeholder="Or type a custom exercise..."
-                  class="flex-1 min-w-0 px-2.5 py-2 rounded-xl border border-zinc-700 bg-zinc-800 text-zinc-100 placeholder:text-zinc-500 text-xs focus:outline-none focus:ring-2 focus:ring-red-500" />
-                <input id="cpExSetsInput" type="number" min="1" max="20" value="2" aria-label="Sets" title="Sets"
-                  class="w-12 px-1.5 py-2 rounded-xl border border-zinc-700 bg-zinc-800 text-zinc-100 text-xs text-center tabular-nums focus:outline-none focus:ring-2 focus:ring-red-500" />
-                <input id="cpExRepsInput" type="text" value="8-12" placeholder="Reps" aria-label="Reps" title="Reps"
-                  class="w-16 px-1.5 py-2 rounded-xl border border-zinc-700 bg-zinc-800 text-zinc-100 text-xs text-center tabular-nums focus:outline-none focus:ring-2 focus:ring-red-500" />
-                <button id="cpAddExBtn" type="button"
-                  class="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-red-600 border border-zinc-700 hover:border-red-600 text-zinc-100 hover:text-white text-xs font-bold transition cursor-pointer shrink-0">
-                  + Add
-                </button>
+                  class="w-full min-w-0 px-2.5 py-2 rounded-xl border border-zinc-700 bg-zinc-800 text-zinc-100 placeholder:text-zinc-500 text-xs focus:outline-none focus:ring-2 focus:ring-red-500" />
+                <div class="flex gap-2 items-center">
+                  <input id="cpExSetsInput" type="number" min="1" max="20" value="2" aria-label="Sets" title="Sets"
+                    class="w-14 px-1.5 py-2 rounded-xl border border-zinc-700 bg-zinc-800 text-zinc-100 text-xs text-center tabular-nums focus:outline-none focus:ring-2 focus:ring-red-500" />
+                  <input id="cpExRepsInput" type="text" value="8-12" placeholder="Reps" aria-label="Reps" title="Reps"
+                    class="w-20 px-1.5 py-2 rounded-xl border border-zinc-700 bg-zinc-800 text-zinc-100 text-xs text-center tabular-nums focus:outline-none focus:ring-2 focus:ring-red-500" />
+                  <select id="cpExSupersetSelect" aria-label="Superset group" title="Optional superset group"
+                    class="flex-1 min-w-0 px-2 py-2 rounded-xl border border-zinc-700 bg-zinc-800 text-zinc-100 text-xs focus:outline-none focus:ring-2 focus:ring-amber-400 cursor-pointer">
+                    <option value="">No Superset</option>
+                    <option value="A">Superset A</option>
+                    <option value="B">Superset B</option>
+                    <option value="C">Superset C</option>
+                    <option value="D">Superset D</option>
+                  </select>
+                  <button id="cpAddExBtn" type="button"
+                    class="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-red-600 border border-zinc-700 hover:border-red-600 text-zinc-100 hover:text-white text-xs font-bold transition cursor-pointer shrink-0">
+                    + Add
+                  </button>
+                </div>
               </div>
+              <div id="cpDayExercisesList" class="space-y-1.5 pt-1 max-h-40 overflow-y-auto pr-0.5"></div>
             </div>
           </div>
         `,
@@ -1538,11 +1693,15 @@
                 return;
               }
               const cleanedDays = draftDays
-                .map((d, i) => ({
-                  day: (d.day || `Day ${i + 1}`).trim(),
-                  focus: (d.focus || `Session ${i + 1}`).trim(),
-                  exercises: Array.isArray(d.exercises) ? d.exercises : []
-                }));
+                .map((d, i) => {
+                  const exList = Array.isArray(d.exercises) ? d.exercises.map(e => ({ ...e })) : [];
+                  cleanupSingletonSupersets(exList);
+                  return {
+                    day: (d.day || `Day ${i + 1}`).trim(),
+                    focus: (d.focus || `Session ${i + 1}`).trim(),
+                    exercises: exList
+                  };
+                });
               if (cleanedDays.length === 0) {
                 showToast('Add at least one training day.', 'warning');
                 return;
@@ -1567,6 +1726,7 @@
                   days: cleanedDays
                 });
                 state.programId = newId;
+                state.programSelected = true;
                 state.dayIndex = 0;
                 state.week = 1;
                 saveState();
@@ -1615,6 +1775,51 @@
           daySel.innerHTML = draftDays.map((d, i) => `<option value="${i}">${escapeHtml((d.day || 'Day').slice(0, 3))} · ${escapeHtml(d.focus || `Day ${i + 1}`)} (${(d.exercises || []).length})</option>`).join('');
           if (prev && parseInt(prev, 10) < draftDays.length) daySel.value = prev;
         }
+        const exListEl = document.getElementById('cpDayExercisesList');
+        if (exListEl && daySel) {
+          const activeDIdx = parseInt(daySel.value || '0', 10) || 0;
+          const activeExs = draftDays[activeDIdx]?.exercises || [];
+          if (!activeExs.length) {
+            exListEl.innerHTML = '<div class="text-[11px] text-zinc-500 text-center py-2 border border-dashed border-zinc-800 rounded-xl">No exercises added to this day yet.</div>';
+          } else {
+            exListEl.innerHTML = activeExs.map((ex, eIdx) => {
+              const ss = ex.superset || '';
+              return `<div class="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border ${ss ? 'border-l-2 border-l-amber-400 border-zinc-700/80 bg-amber-500/5' : 'border-zinc-800 bg-zinc-800/50'}">
+                <div class="flex-1 min-w-0">
+                  <div class="text-xs font-semibold text-zinc-100 truncate">${escapeHtml(ex.name)}</div>
+                  <div class="text-[10px] text-zinc-400 tabular-nums">${ex.sets} × ${escapeHtml(ex.reps)}</div>
+                </div>
+                <button type="button" data-cp-ss-toggle="${eIdx}" title="Tap to cycle superset group (None / A / B / C / D)"
+                  class="px-2 py-1 rounded-md border text-[10px] font-bold transition cursor-pointer shrink-0 ${ss ? 'bg-amber-500/20 border-amber-500/40 text-amber-300' : 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:text-zinc-200'}">
+                  ${ss ? 'SS ' + escapeHtml(ss) : '+ SS'}
+                </button>
+                <button type="button" data-cp-ex-rm="${eIdx}" aria-label="Remove exercise"
+                  class="p-1 rounded-md text-zinc-500 hover:text-red-400 hover:bg-red-500/10 transition cursor-pointer shrink-0">
+                  <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>`;
+            }).join('');
+            exListEl.querySelectorAll('[data-cp-ss-toggle]').forEach(btn => {
+              btn.addEventListener('click', () => {
+                const eIdx = parseInt(btn.dataset.cpSsToggle, 10);
+                const exObj = draftDays[activeDIdx]?.exercises?.[eIdx];
+                if (!exObj) return;
+                const cycle = ['', 'A', 'B', 'C', 'D'];
+                const next = cycle[(cycle.indexOf(exObj.superset || '') + 1) % cycle.length];
+                if (next) exObj.superset = next;
+                else delete exObj.superset;
+                renderDraftDays();
+              });
+            });
+            exListEl.querySelectorAll('[data-cp-ex-rm]').forEach(btn => {
+              btn.addEventListener('click', () => {
+                const eIdx = parseInt(btn.dataset.cpExRm, 10);
+                draftDays[activeDIdx].exercises.splice(eIdx, 1);
+                renderDraftDays();
+              });
+            });
+          }
+        }
         lucide.createIcons();
       };
       renderDraftDays();
@@ -1624,7 +1829,10 @@
       const cpCustom = document.getElementById('cpExCustomInput');
       const cpSets = document.getElementById('cpExSetsInput');
       const cpReps = document.getElementById('cpExRepsInput');
+      const cpSs = document.getElementById('cpExSupersetSelect');
       const cpAddEx = document.getElementById('cpAddExBtn');
+      const cpDaySel = document.getElementById('cpExDaySelect');
+      if (cpDaySel) cpDaySel.addEventListener('change', renderDraftDays);
       if (cpGrp && cpPre) {
         cpGrp.addEventListener('change', () => {
           cpPre.innerHTML = `<option value="">Select from library...</option>${buildExerciseDropdownHtml(cpGrp.value)}`;
@@ -1648,11 +1856,14 @@
         const sets = Math.max(1, parseInt(cpSets ? cpSets.value : '2', 10) || 2);
         const reps = ((cpReps ? cpReps.value : '') || '8-12').trim();
         if (!Array.isArray(draftDays[dIdx].exercises)) draftDays[dIdx].exercises = [];
-        draftDays[dIdx].exercises.push({ name: exName, sets, reps, prescription: `${sets}x${reps}`, note: '' });
+        const ssVal = cpSs ? String(cpSs.value || '').trim() : '';
+        const newExObj = { name: exName, sets, reps, prescription: `${sets}x${reps}`, note: '' };
+        if (ssVal) newExObj.superset = ssVal;
+        draftDays[dIdx].exercises.push(newExObj);
         if (cpPre) cpPre.value = '';
         if (cpCustom) cpCustom.value = '';
         renderDraftDays();
-        showToast(`Added ${exName} (${sets}x${reps}) to ${draftDays[dIdx].focus || 'Day ' + (dIdx + 1)}.`, 'success');
+        showToast(`Added ${exName} (${sets}x${reps})${ssVal ? ' · SS ' + ssVal : ''} to ${draftDays[dIdx].focus || 'Day ' + (dIdx + 1)}.`, 'success');
       };
       if (cpAddEx) cpAddEx.addEventListener('click', addDraftExercise);
       if (cpCustom) {
@@ -1825,10 +2036,19 @@
       return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
     }
 
-    function updateStopwatchUI() {
+    let sessionStartedAt = null;
+
+    function syncStopwatch() {
+      if (sessionRunning && sessionStartedAt !== null) {
+        sessionSeconds = Math.max(0, Math.floor((Date.now() - sessionStartedAt) / 1000));
+      }
       const el = document.getElementById('sessionStopwatchVal');
-      const btn = document.getElementById('sessionStopwatchToggle');
       if (el) el.textContent = formatDuration(sessionSeconds);
+    }
+
+    function updateStopwatchUI() {
+      syncStopwatch();
+      const btn = document.getElementById('sessionStopwatchToggle');
       if (btn) {
         btn.innerHTML = sessionRunning
           ? '<i data-lucide="pause" class="w-3 h-3"></i>'
@@ -1840,26 +2060,26 @@
     function startStopwatch() {
       if (sessionRunning) return;
       sessionRunning = true;
-      sessionInterval = setInterval(() => {
-        sessionSeconds += 1;
-        const el = document.getElementById('sessionStopwatchVal');
-        if (el) el.textContent = formatDuration(sessionSeconds);
-      }, 1000);
+      sessionStartedAt = Date.now() - (sessionSeconds * 1000);
+      sessionInterval = setInterval(syncStopwatch, 500);
       updateStopwatchUI();
     }
 
     function pauseStopwatch() {
+      syncStopwatch();
       if (sessionInterval) {
         clearInterval(sessionInterval);
         sessionInterval = null;
       }
       sessionRunning = false;
+      sessionStartedAt = null;
       updateStopwatchUI();
     }
 
     function resetStopwatch() {
       pauseStopwatch();
       sessionSeconds = 0;
+      sessionStartedAt = null;
       updateStopwatchUI();
     }
 
@@ -2649,6 +2869,7 @@
     }
 
     let chimeAudioEl = null;
+    let keepAliveAudioEl = null;
     function buildChimeWavDataUri() {
       const sampleRate = 22050;
       const dur = 0.72;
@@ -2689,6 +2910,56 @@
         } catch (e) {}
       }
       return chimeAudioEl;
+    }
+
+    function buildSilentWavDataUri() {
+      const sampleRate = 8000;
+      const numSamples = sampleRate; // 1 second of silence
+      const buf = new ArrayBuffer(44 + numSamples);
+      const view = new DataView(buf);
+      const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+      writeStr(0, 'RIFF');
+      view.setUint32(4, 36 + numSamples, true);
+      writeStr(8, 'WAVE');
+      writeStr(12, 'fmt ');
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true); // PCM
+      view.setUint16(22, 1, true); // mono
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate, true);
+      view.setUint16(32, 1, true);
+      view.setUint16(34, 8, true); // 8-bit unsigned
+      writeStr(36, 'data');
+      view.setUint32(40, numSamples, true);
+      new Uint8Array(buf, 44).fill(128); // exact silence
+      let bin = '';
+      const bytes = new Uint8Array(buf);
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return 'data:audio/wav;base64,' + btoa(bin);
+    }
+
+    function startKeepAliveAudio() {
+      if (state.muted) return;
+      try {
+        if (!keepAliveAudioEl) {
+          keepAliveAudioEl = new Audio(buildSilentWavDataUri());
+          keepAliveAudioEl.loop = true;
+          keepAliveAudioEl.preload = 'auto';
+          keepAliveAudioEl.setAttribute('playsinline', '');
+          keepAliveAudioEl.volume = 0.01;
+        }
+        keepAliveAudioEl.currentTime = 0;
+        keepAliveAudioEl.play().catch(() => {});
+      } catch (e) {}
+    }
+
+    function stopKeepAliveAudio() {
+      try {
+        if (keepAliveAudioEl) {
+          keepAliveAudioEl.pause();
+          keepAliveAudioEl.currentTime = 0;
+        }
+      } catch (e) {}
     }
 
     function maybeRequestNotifyPermission() {
@@ -2802,7 +3073,9 @@
 
     function syncRestTimerFromClock() {
       if (!timerRunning || !timerEndAt) return;
-      const remaining = Math.max(0, Math.ceil((timerEndAt - Date.now()) / 1000));
+      const now = Date.now();
+      const overdueMs = now - timerEndAt;
+      const remaining = Math.max(0, Math.ceil((timerEndAt - now) / 1000));
       if (remaining <= 0) {
         timerSeconds = 0;
         timerEndAt = null;
@@ -2811,11 +3084,16 @@
           timerInterval = null;
         }
         timerRunning = false;
+        stopKeepAliveAudio();
         updateTimerUI();
-        playBeep();
-        triggerVibrate();
-        fireRestCompleteNotification();
-        showToast('Rest complete — ready for your next set!', 'success');
+        if (overdueMs > 15000) {
+          showToast('Rest timer finished while away', 'info');
+        } else {
+          playBeep();
+          triggerVibrate();
+          fireRestCompleteNotification();
+          showToast('Rest complete — ready for your next set!', 'success');
+        }
         return;
       }
       if (remaining !== timerSeconds) {
@@ -2835,6 +3113,7 @@
       timerRunning = true;
       updateTimerUI();
       syncWakeLock();
+      startKeepAliveAudio();
       timerInterval = setInterval(syncRestTimerFromClock, 250);
     }
 
@@ -2848,6 +3127,7 @@
         timerInterval = null;
       }
       timerRunning = false;
+      stopKeepAliveAudio();
       updateTimerUI();
     }
 
@@ -2876,6 +3156,26 @@
         { label: 'Minimalist & Full Body', ids: ['minimalist_2day', 'full_body'] }
       ];
       sel.innerHTML = '';
+      if (!state.programSelected) {
+        const placeholderOpt = document.createElement('option');
+        placeholderOpt.value = '__none__';
+        placeholderOpt.textContent = 'Choose a workout...';
+        placeholderOpt.disabled = true;
+        placeholderOpt.selected = true;
+        sel.appendChild(placeholderOpt);
+      }
+      const actionGroup = document.createElement('optgroup');
+      actionGroup.label = 'Manage';
+      const editOpt = document.createElement('option');
+      editOpt.value = '__edit_current__';
+      editOpt.textContent = 'Edit Current Program...';
+      actionGroup.appendChild(editOpt);
+      const newOpt = document.createElement('option');
+      newOpt.value = '__create_custom__';
+      newOpt.textContent = '+ Create Custom Program...';
+      actionGroup.appendChild(newOpt);
+      sel.appendChild(actionGroup);
+
       groups.forEach(g => {
         const og = document.createElement('optgroup');
         og.label = g.label;
@@ -2885,7 +3185,7 @@
           const opt = document.createElement('option');
           opt.value = p.id;
           opt.textContent = p.name;
-          if (p.id === state.programId) opt.selected = true;
+          if (state.programSelected && p.id === state.programId) opt.selected = true;
           og.appendChild(opt);
         });
         sel.appendChild(og);
@@ -2898,30 +3198,18 @@
           const opt = document.createElement('option');
           opt.value = p.id;
           opt.textContent = p.name;
-          if (p.id === state.programId) opt.selected = true;
+          if (state.programSelected && p.id === state.programId) opt.selected = true;
           cog.appendChild(opt);
         });
         sel.appendChild(cog);
       }
-
-      const actionGroup = document.createElement('optgroup');
-      actionGroup.label = 'Manage';
-      const editOpt = document.createElement('option');
-      editOpt.value = '__edit_current__';
-      editOpt.textContent = 'Edit Current Program...';
-      actionGroup.appendChild(editOpt);
-      const newOpt = document.createElement('option');
-      newOpt.value = '__create_custom__';
-      newOpt.textContent = '+ Create Custom Program...';
-      actionGroup.appendChild(newOpt);
-      sel.appendChild(actionGroup);
     }
 
     // Update Header & Tab Styles
     function updateHeaderUI() {
       document.getElementById('unitToggle').textContent = state.unit;
       const subEl = document.getElementById('headerSubtitle');
-      if (subEl) subEl.textContent = `${state.totalWeeks}-Week Progression Tracker`;
+      if (subEl) subEl.textContent = 'Get Comfortable Being Uncomfortable';
       document.querySelectorAll('.nav-tab').forEach(btn => {
         const active = btn.dataset.tab === state.activeTab;
         if (active) {
@@ -2940,6 +3228,122 @@
     // Render Active Workout View
     function renderWorkoutView() {
       const container = document.getElementById('view-workout');
+      if (!state.programSelected) {
+        const starterOptions = PROGRAMS.map(p => `<option value="${p.id}">${escapeHtml(p.name)} (${p.days.length} days)</option>`).join('');
+        const quickPicks = [
+          { id: 'upperlower_split_a', title: 'Upper / Lower', meta: '4 days · Balanced split' },
+          { id: 'lppl_a', title: 'Legs / Push / Pull', meta: '4 days · High variety' },
+          { id: 'full_body', title: 'Full Body', meta: '3 days · Classic schedule' },
+          { id: 'minimalist_2day', title: 'Minimalist', meta: '2 days · Short & focused' }
+        ].filter(q => PROGRAMS.some(p => p.id === q.id));
+
+        container.innerHTML = `
+          <div class="max-w-xl mx-auto py-4 sm:py-8">
+            <div class="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-5 sm:p-7 shadow-xl space-y-6">
+              <div class="text-center space-y-2">
+                <div class="w-12 h-12 rounded-2xl bg-red-600/15 border border-red-500/30 text-red-400 flex items-center justify-center mx-auto">
+                  <svg viewBox="18 28 64 44" class="w-7 h-7" fill="currentColor" aria-hidden="true">
+                    <rect x="20" y="38" width="8" height="24" rx="2.5"></rect>
+                    <rect x="30" y="31" width="10" height="38" rx="3"></rect>
+                    <rect x="40" y="45.5" width="20" height="9" rx="2"></rect>
+                    <rect x="60" y="31" width="10" height="38" rx="3"></rect>
+                    <rect x="72" y="38" width="8" height="24" rx="2.5"></rect>
+                  </svg>
+                </div>
+                <h2 class="text-xl sm:text-2xl font-extrabold text-zinc-100 tracking-tight">Set up your first workout</h2>
+                <p class="text-xs sm:text-sm text-zinc-400">Your workout log is blank and ready. Choose a built-in program or build your own in seconds.</p>
+              </div>
+
+              <div class="space-y-3">
+                <div class="flex items-center gap-2">
+                  <span class="w-5 h-5 rounded-full bg-red-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">1</span>
+                  <h3 class="text-sm font-bold text-zinc-100">Pick a built-in program</h3>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  ${quickPicks.map(q => `
+                    <button type="button" data-quick-program="${q.id}"
+                      class="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-zinc-800 bg-zinc-800/60 hover:border-red-500/60 hover:bg-red-500/10 text-left transition cursor-pointer">
+                      <div class="min-w-0">
+                        <div class="text-xs sm:text-sm font-bold text-zinc-100 truncate">${q.title}</div>
+                        <div class="text-[11px] text-zinc-400">${q.meta}</div>
+                      </div>
+                      <i data-lucide="arrow-right" class="w-4 h-4 text-zinc-500 shrink-0"></i>
+                    </button>
+                  `).join('')}
+                </div>
+                <div class="flex flex-col sm:flex-row gap-2 pt-1">
+                  <select id="onboardingProgramSelect"
+                    class="flex-1 min-w-0 px-3 py-2.5 rounded-xl border border-zinc-700 bg-zinc-800 text-zinc-100 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-red-500 cursor-pointer">
+                    ${starterOptions}
+                  </select>
+                  <button type="button" id="onboardingStartProgramBtn"
+                    class="px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-bold transition cursor-pointer shrink-0">
+                    Use Program
+                  </button>
+                </div>
+              </div>
+
+              <div class="flex items-center gap-3 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                <div class="flex-1 h-px bg-zinc-800"></div>
+                <span>or</span>
+                <div class="flex-1 h-px bg-zinc-800"></div>
+              </div>
+
+              <div class="space-y-3">
+                <div class="flex items-center gap-2">
+                  <span class="w-5 h-5 rounded-full bg-zinc-700 text-zinc-100 text-[11px] font-bold flex items-center justify-center shrink-0">2</span>
+                  <h3 class="text-sm font-bold text-zinc-100">Create or import your own</h3>
+                </div>
+                <button type="button" id="onboardingCreateCustomBtn"
+                  class="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-zinc-700 bg-zinc-800 hover:bg-zinc-700/80 text-zinc-100 text-xs sm:text-sm font-bold transition cursor-pointer">
+                  <i data-lucide="plus-circle" class="w-4 h-4 text-red-400"></i>
+                  Create Custom Program
+                </button>
+                <p class="text-[11px] text-zinc-500 text-center">You can also import a .csv, .json, or .txt workout inside Create Custom Program.</p>
+              </div>
+
+              <div class="pt-3 border-t border-zinc-800/80 text-center">
+                <button type="button" id="onboardingReplayTourBtn"
+                  class="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-400 hover:text-zinc-200 transition cursor-pointer">
+                  <i data-lucide="compass" class="w-3.5 h-3.5"></i>
+                  Take App Tour
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+        lucide.createIcons();
+
+        const selectAndStart = (pid) => {
+          state.programId = pid;
+          state.programSelected = true;
+          state.dayIndex = 0;
+          state.week = 1;
+          resetTimersForNavigation();
+          saveState();
+          populateProgramSelect();
+          updateHeaderUI();
+          switchTab('workout');
+          const p = getProgram(pid);
+          showToast(`Loaded "${p.name}"!`, 'success');
+        };
+
+        container.querySelectorAll('[data-quick-program]').forEach(btn => {
+          btn.addEventListener('click', () => selectAndStart(btn.dataset.quickProgram));
+        });
+        const startBtn = document.getElementById('onboardingStartProgramBtn');
+        const selEl = document.getElementById('onboardingProgramSelect');
+        if (startBtn && selEl) {
+          startBtn.addEventListener('click', () => selectAndStart(selEl.value));
+        }
+        const customBtn = document.getElementById('onboardingCreateCustomBtn');
+        if (customBtn) customBtn.addEventListener('click', () => openCustomProgramModal());
+        const tourBtn = document.getElementById('onboardingReplayTourBtn');
+        if (tourBtn) tourBtn.addEventListener('click', () => {
+          if (typeof window.openAppTour === 'function') window.openAppTour(0);
+        });
+        return;
+      }
       const prog = getProgram();
       if (state.dayIndex >= prog.days.length) state.dayIndex = 0;
       const day = getProgramDays(prog.id)[state.dayIndex];
@@ -3125,7 +3529,8 @@
           </div>`;
         }).join('');
 
-        return `<article data-ex-card="${exIdx}" class="bg-zinc-900 rounded-2xl border transition shadow-sm relative ${allDone ? 'border-red-500/70' : 'border-zinc-800'}">
+        const ssGroup = origEx.superset || '';
+        return `<article data-ex-card="${exIdx}" class="bg-zinc-900 rounded-2xl border transition shadow-sm relative ${ssGroup ? 'border-l-4 border-l-amber-400 ' : ''}${allDone ? 'border-red-500/70' : 'border-zinc-800'}">
           <div class="p-4 sm:p-5 border-b border-zinc-800 flex items-start justify-between gap-3">
             <div class="min-w-0">
               <div class="flex items-center gap-2">
@@ -3136,6 +3541,10 @@
                 <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${muscle.color}">
                   ${escapeHtml(muscle.label)}
                 </span>
+                ${ssGroup ? `<button type="button" data-ss-badge="${exIdx}" title="Manage Superset ${escapeHtml(ssGroup)}"
+                  class="ss-badge-btn inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25 transition cursor-pointer">
+                  <i data-lucide="link-2" class="w-2.5 h-2.5"></i>Superset ${escapeHtml(ssGroup)}
+                </button>` : ''}
                 ${hasActiveBand ? (() => {
                   const modeTxt = activeBandObj.mode === 'assist' ? 'Assist Band' : 'Resist Band';
                   return `<button type="button" data-band-ex="${exIdx}" title="Click to change or remove band${activeBandObj.inherited ? ` (carried from Wk ${activeBandObj.fromWeek})` : ''}"
@@ -3451,22 +3860,56 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
           const sIdx = parseInt(btn.dataset.set, 10);
           const setObj = dayLog[exIdx].sets[sIdx];
           setObj.done = !setObj.done;
-          // Auto-fill max prescribed reps if user checks off empty reps
-          if (setObj.done && setObj.reps === '') {
-            const repNums = String(activeExercises[exIdx].reps || '').match(/\d+/g);
-            if (repNums && repNums.length) setObj.reps = repNums[repNums.length - 1];
+          // If this set is empty and the set above has both weight & reps, copy them down
+          if (setObj.done) {
+            const curW = String(setObj.weight ?? '').trim();
+            const curR = String(setObj.reps ?? '').trim();
+            const prevSet = sIdx > 0 ? dayLog[exIdx].sets[sIdx - 1] : null;
+            const prevW = prevSet ? String(prevSet.weight ?? '').trim() : '';
+            const prevR = prevSet ? String(prevSet.reps ?? '').trim() : '';
+            if (curW === '' && curR === '' && prevSet && prevW !== '' && prevR !== '') {
+              setObj.weight = prevSet.weight;
+              setObj.reps = prevSet.reps;
+            } else if (curR === '') {
+              // Auto-fill max prescribed reps if user checks off empty reps
+              const repNums = String(activeExercises[exIdx].reps || '').match(/\d+/g);
+              if (repNums && repNums.length) setObj.reps = repNums[repNums.length - 1];
+            }
           }
           saveState();
           if (setObj.done && !sessionRunning) startStopwatch();
-          if (setObj.done && state.autoRest) {
-            const key = `${prog.id}_${state.week}_${state.dayIndex}_${exIdx}_${sIdx}`;
-            if (!(lastAutoRestKey === key && timerRunning)) {
-              lastAutoRestKey = key;
-              const effEx = getEffectiveExercise(prog.id, state.week, state.dayIndex, exIdx, activeExercises[exIdx]);
-              startTimer(getSmartRestSeconds(effEx.name));
+          if (setObj.done) {
+            const ssGroup = activeExercises[exIdx]?.superset;
+            let nextSupersetPartner = null;
+            if (ssGroup) {
+              const members = activeExercises
+                .map((e, i) => ({ e, i }))
+                .filter(m => m.e.superset === ssGroup && m.i !== exIdx);
+              nextSupersetPartner = members.find(m => {
+                const pSet = dayLog[m.i]?.sets?.[sIdx];
+                return pSet && !pSet.done;
+              }) || null;
+            }
+            if (nextSupersetPartner) {
+              const nextEff = getEffectiveExercise(prog.id, state.week, state.dayIndex, nextSupersetPartner.i, nextSupersetPartner.e);
+              showToast(`Superset ${ssGroup}: go to ${nextEff.name}`, 'info');
+            } else if (state.autoRest) {
+              const key = `${prog.id}_${state.week}_${state.dayIndex}_${exIdx}_${sIdx}`;
+              if (!(lastAutoRestKey === key && timerRunning)) {
+                lastAutoRestKey = key;
+                const effEx = getEffectiveExercise(prog.id, state.week, state.dayIndex, exIdx, activeExercises[exIdx]);
+                startTimer(getSmartRestSeconds(effEx.name));
+              }
             }
           }
           renderWorkoutView();
+        });
+      });
+
+      container.querySelectorAll('.ss-badge-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const exIdx = parseInt(btn.dataset.ssBadge, 10);
+          openSupersetModal(prog.id, state.week, state.dayIndex, exIdx, activeExercises);
         });
       });
 
@@ -4633,6 +5076,8 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
           theme: state.theme,
           accent: state.accent,
           seenFeatures: state.seenFeatures || [],
+          onboardingCompleted: !!state.onboardingCompleted,
+          programSelected: !!state.programSelected,
           archivedBlocks: state.archivedBlocks || [],
           history: state.history
         }
@@ -4834,11 +5279,14 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
         { id: 'warmup_rows', icon: 'flame', title: 'Warmup Ramp Rows', desc: 'Clean W1/W2/W3 rows with editable % rounded to the nearest 5. Auto-collapses and resets on app close.' },
         { id: 'drag_reorder', icon: 'grip-vertical', title: 'Long-Press Drag Reorder', desc: 'Hold the drag handle on mobile (or drag on desktop) to reorder; save for this week or future workouts.' },
         { id: 'plate_calc', icon: 'calculator', title: 'Barbell Plate Calculator', desc: 'Visual sleeve showing plates heaviest-to-lightest from the collar outward.' },
-        { id: 'rest_timer', icon: 'timer', title: 'Drift-Proof Rest Timer', desc: 'Timestamp-accurate countdown, auto-start on set entry, chime fallback, notifications, vibrate, and Wake Lock.' },
+        { id: 'rest_timer', icon: 'timer', title: 'Drift-Proof Timers', desc: 'Timestamp-accurate rest countdown and workout stopwatch, auto-start on set entry, chime fallback, notifications, vibrate, and Wake Lock.' },
         { id: 'demos_swaps', icon: 'play-circle', title: 'Video Demos & Swaps', desc: 'One-tap form cues, custom YouTube links, and clean same-muscle-group substitutes.' },
         { id: 'cycle_archive', icon: 'archive', title: 'Cycle Archiving & Charts', desc: 'Start a fresh cycle anytime while keeping past cycles in Overview and Progress strength charts.' },
         { id: 'themes_mobile', icon: 'palette', title: 'Themes & Mobile Polish', desc: 'Dark/Light mode, 10 accent colors, zoom-locked mobile inputs, and an always-visible 4-tab bar.' },
-        { id: 'offline_backup', icon: 'shield-check', title: 'Private & Offline-Ready', desc: 'Every user keeps isolated browser data, with CSV export and full JSON backup/restore.' }
+        { id: 'offline_backup', icon: 'shield-check', title: 'Private & Offline-Ready', desc: 'Every user keeps isolated browser data, with CSV export and full JSON backup/restore.' },
+        { id: 'app_tour', icon: 'compass', title: 'Guided App Tour & Setup', desc: 'New users start with a quick skippable tour and a blank workout screen to pick or build their first split.' },
+        { id: 'tips_guide', icon: 'lightbulb', title: 'Pro Tips & Shortcuts', desc: 'A quick guide right next to Features highlighting lesser-known tricks like auto-filling reps, editable warmups, and file imports.' },
+        { id: 'supersets', icon: 'link-2', title: 'Supersets & Smart Rest', desc: 'Pair exercises in the ⋯ menu into Superset A/B/C with amber connectors. Auto-rest waits until you finish the round.' }
       ];
 
       function getUnseenFeatureCount() {
@@ -4850,6 +5298,126 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
         const dot = document.getElementById('featuresNotifyDot');
         if (!dot) return;
         dot.classList.toggle('hidden', getUnseenFeatureCount() === 0);
+      }
+
+      const APP_TOUR_STEPS = [
+        {
+          icon: 'shield-check',
+          title: 'Welcome to GetHuge',
+          desc: 'A fast, private workout tracker built for your phone. All workouts and history stay stored locally on your device — with CSV export and JSON backup anytime.'
+        },
+        {
+          icon: 'dumbbell',
+          title: 'Log Sets & Beat Last Week',
+          desc: 'Enter weight and reps, then tap the check button. Your previous session appears above each exercise with one-tap Copy and +5 lb (+2.5 kg) progression buttons.'
+        },
+        {
+          icon: 'timer',
+          title: 'Built-In Timers & Helpers',
+          desc: 'Use the drift-proof workout stopwatch, auto-starting rest timer with Wake Lock, barbell plate calculator, warmup ramp rows, and video form demos.'
+        },
+        {
+          icon: 'sliders-horizontal',
+          title: 'Customize Everything',
+          desc: 'Add or remove sets inside each card’s ⋯ menu, long-press drag handles to reorder exercises, swap exercises, and pick from 10 accent colors or light/dark mode.'
+        },
+        {
+          icon: 'rocket',
+          title: 'Pick Your First Workout',
+          desc: 'Your workout screen starts blank so you can choose a ready-made split, build a custom program, or import a .csv, .json, or .txt workout file.'
+        }
+      ];
+
+      function openAppTour(stepIdx = 0) {
+        if (!state.onboardingCompleted) {
+          state.onboardingCompleted = true;
+          saveState();
+        }
+        const total = APP_TOUR_STEPS.length;
+        const idx = Math.max(0, Math.min(total - 1, stepIdx));
+        const step = APP_TOUR_STEPS[idx];
+        const isLast = idx === total - 1;
+        const dotsHtml = APP_TOUR_STEPS.map((_, i) =>
+          `<span class="h-1.5 rounded-full transition-all ${i === idx ? 'w-5 bg-red-500' : 'w-1.5 bg-zinc-700'}"></span>`
+        ).join('');
+
+        const actions = [
+          {
+            label: 'Skip Tour',
+            className: 'px-3.5 py-2 rounded-xl text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 text-xs sm:text-sm font-semibold transition cursor-pointer mr-auto'
+          }
+        ];
+        if (idx > 0) {
+          actions.push({
+            label: 'Back',
+            className: 'px-4 py-2 rounded-xl border border-zinc-700 text-zinc-200 hover:bg-zinc-800 text-xs sm:text-sm font-semibold transition cursor-pointer',
+            onClick: () => openAppTour(idx - 1)
+          });
+        }
+        actions.push({
+          label: isLast ? 'Get Started' : 'Next',
+          className: 'px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-bold transition cursor-pointer',
+          onClick: isLast ? null : () => openAppTour(idx + 1)
+        });
+
+        openModal({
+          title: `App Tour · ${idx + 1} of ${total}`,
+          bodyHtml: `
+            <div class="py-3 text-center space-y-4">
+              <div class="w-14 h-14 rounded-2xl bg-red-500/15 border border-red-500/30 text-red-400 flex items-center justify-center mx-auto">
+                <i data-lucide="${step.icon}" class="w-7 h-7"></i>
+              </div>
+              <div class="space-y-1.5">
+                <h3 class="text-base sm:text-lg font-extrabold text-zinc-100">${step.title}</h3>
+                <p class="text-xs sm:text-sm text-zinc-400 leading-relaxed max-w-sm mx-auto">${step.desc}</p>
+              </div>
+              <div class="flex items-center justify-center gap-1.5 pt-1">${dotsHtml}</div>
+            </div>
+          `,
+          actions
+        });
+      }
+      window.openAppTour = openAppTour;
+
+      const TIPS_LIST = [
+        { icon: 'check-circle-2', title: 'Smart Check-Mark Auto-Fill', desc: 'Tap check on an empty set to copy weight & reps from the filled set above. Otherwise, blank reps auto-fill the top of the rep range.' },
+        { icon: 'trending-up', title: 'One-Tap Copy vs. +5 lb', desc: 'On the Last: bar above each card, tap the copy icon to repeat last week, or tap +5 lb (+2.5 kg) to bump weight only.' },
+        { icon: 'grip-vertical', title: 'Long-Press to Reorder', desc: 'On mobile, hold an exercise’s drag handle until it vibrates, then drag. Choose to apply the order to this week or future workouts.' },
+        { icon: 'flame', title: 'Editable Warmup Percentages', desc: 'Inside Warmup Ramp, tap any % next to W1, W2, or W3 to customize the ramp. Weights auto-round to the nearest 5.' },
+        { icon: 'more-horizontal', title: 'Rapid Set Editing', desc: 'Open an exercise’s ⋯ menu to add or remove sets — the menu stays open so you can tap multiple times in a row.' },
+        { icon: 'link-2', title: 'Supersets Wait to Rest', desc: 'Pair two exercises via ⋯ → Superset. Checking off a set prompts you to move to your partner exercise and holds the rest timer until the round finishes.' },
+        { icon: 'circle-dot', title: 'Stackable Resistance Bands', desc: 'Stack multiple bands in assisted or resisted mode and customize your band rack. Band colors stay locked across all themes.' },
+        { icon: 'sun', title: 'Keep Screen On for iPhone Timers', desc: 'Toggle Wake Lock on the timer bar so your screen stays awake during rest and the chime fires right on time on iOS.' },
+        { icon: 'arrow-left-right', title: 'Switch lbs / kg Anytime', desc: 'Tap the unit toggle in the header anytime — progression buttons automatically switch between +5 lb and +2.5 kg.' },
+        { icon: 'file-up', title: 'Import From a File', desc: 'In + Create Custom Program..., use Import from File to autofill days and exercises from .csv, .json, or .txt (or grab the Template CSV).' },
+        { icon: 'shield-check', title: 'CSV vs. Backup JSON', desc: 'Use Export CSV for spreadsheets. Use Backup JSON before clearing browser data or switching phones so you can restore everything.' }
+      ];
+
+      function openTipsModal() {
+        openModal({
+          title: 'Tips & Shortcuts',
+          bodyHtml: `
+            <div class="space-y-2 max-h-[60vh] overflow-y-auto pr-0.5">
+              ${TIPS_LIST.map(it => `
+                <div class="flex items-start gap-3 px-3 py-2.5 rounded-xl border bg-zinc-800/60 border-zinc-800">
+                  <div class="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 bg-amber-500/15 text-amber-400">
+                    <i data-lucide="${it.icon}" class="w-3.5 h-3.5"></i>
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="text-xs font-bold text-zinc-100">${it.title}</div>
+                    <div class="text-[11px] text-zinc-400 leading-snug mt-0.5">${it.desc}</div>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          `,
+          actions: [
+            { label: 'Back', className: 'px-4 py-2 rounded-xl border border-zinc-700 text-zinc-200 text-xs sm:text-sm font-semibold hover:bg-zinc-800 cursor-pointer', onClick: () => openAppearanceModal() },
+            { label: 'Features', className: 'px-4 py-2 rounded-xl border border-zinc-700 text-zinc-200 text-xs sm:text-sm font-semibold hover:bg-zinc-800 cursor-pointer', onClick: () => openFeaturesModal() },
+            { label: 'Close', className: 'px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-bold cursor-pointer' }
+          ]
+        });
+        lucide.createIcons();
       }
 
       function openFeaturesModal() {
@@ -4880,6 +5448,7 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
           `,
           actions: [
             { label: 'Back', className: 'px-4 py-2 rounded-xl border border-zinc-700 text-zinc-200 text-xs sm:text-sm font-semibold hover:bg-zinc-800 cursor-pointer', onClick: () => openAppearanceModal() },
+            { label: 'Tips', className: 'px-4 py-2 rounded-xl border border-zinc-700 text-zinc-200 text-xs sm:text-sm font-semibold hover:bg-zinc-800 cursor-pointer', onClick: () => openTipsModal() },
             { label: 'Close', className: 'px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-bold cursor-pointer' }
           ]
         });
@@ -4940,13 +5509,31 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
                 }).join('')}
               </div>
             </div>
-            <div class="pt-3 border-t border-zinc-800">
-              <button type="button" id="openFeaturesBtn"
+            <div class="pt-3 border-t border-zinc-800 space-y-2">
+              <div class="grid grid-cols-2 gap-2">
+                <button type="button" id="openFeaturesBtn"
+                  class="flex items-center justify-between gap-1.5 px-3 py-2.5 rounded-xl bg-zinc-800/80 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-100 text-xs sm:text-sm font-semibold transition cursor-pointer min-w-0">
+                  <span class="flex items-center gap-1.5 min-w-0">
+                    <i data-lucide="sparkles" class="w-4 h-4 text-red-400 shrink-0"></i>
+                    <span class="truncate">Features</span>
+                    ${getUnseenFeatureCount() > 0 ? `<span class="px-1.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold leading-none shrink-0">${getUnseenFeatureCount()}</span>` : ''}
+                  </span>
+                  <i data-lucide="chevron-right" class="w-3.5 h-3.5 text-zinc-400 shrink-0"></i>
+                </button>
+                <button type="button" id="openTipsBtn"
+                  class="flex items-center justify-between gap-1.5 px-3 py-2.5 rounded-xl bg-zinc-800/80 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-100 text-xs sm:text-sm font-semibold transition cursor-pointer min-w-0">
+                  <span class="flex items-center gap-1.5 min-w-0">
+                    <i data-lucide="lightbulb" class="w-4 h-4 text-amber-400 shrink-0"></i>
+                    <span class="truncate">Tips</span>
+                  </span>
+                  <i data-lucide="chevron-right" class="w-3.5 h-3.5 text-zinc-400 shrink-0"></i>
+                </button>
+              </div>
+              <button type="button" id="openTourBtn"
                 class="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-zinc-800/80 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-100 text-xs sm:text-sm font-semibold transition cursor-pointer">
                 <span class="flex items-center gap-2">
-                  <i data-lucide="sparkles" class="w-4 h-4 text-red-400"></i>
-                  <span>Features Guide</span>
-                  ${getUnseenFeatureCount() > 0 ? `<span class="px-1.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold leading-none">${getUnseenFeatureCount()} New</span>` : ''}
+                  <i data-lucide="compass" class="w-4 h-4 text-red-400"></i>
+                  <span>Take App Tour</span>
                 </span>
                 <i data-lucide="chevron-right" class="w-4 h-4 text-zinc-400"></i>
               </button>
@@ -4976,6 +5563,10 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
           });
           const fBtn = document.getElementById('openFeaturesBtn');
           if (fBtn) fBtn.addEventListener('click', openFeaturesModal);
+          const tipsBtn = document.getElementById('openTipsBtn');
+          if (tipsBtn) tipsBtn.addEventListener('click', openTipsModal);
+          const tBtn = document.getElementById('openTourBtn');
+          if (tBtn) tBtn.addEventListener('click', () => openAppTour(0));
         };
 
         openModal({
@@ -4996,16 +5587,23 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
 
       document.getElementById('programSelect').addEventListener('change', (e) => {
         if (e.target.value === '__edit_current__') {
+          if (!state.programSelected) {
+            e.target.value = '__none__';
+            showToast('Pick or create a workout first.', 'info');
+            return;
+          }
           e.target.value = state.programId;
           openEditProgramModal(state.programId);
           return;
         }
         if (e.target.value === '__create_custom__') {
-          e.target.value = state.programId;
+          e.target.value = state.programSelected ? state.programId : '__none__';
           openCustomProgramModal();
           return;
         }
+        if (e.target.value === '__none__') return;
         state.programId = e.target.value;
+        state.programSelected = true;
         state.dayIndex = 0;
         resetTimersForNavigation();
         saveState();
@@ -5121,6 +5719,8 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
             if (s.theme === 'dark' || s.theme === 'light') state.theme = s.theme;
             if (typeof s.accent === 'string' && s.accent) state.accent = s.accent;
             if (Array.isArray(s.seenFeatures)) state.seenFeatures = s.seenFeatures;
+            state.onboardingCompleted = s.onboardingCompleted !== undefined ? !!s.onboardingCompleted : true;
+            state.programSelected = s.programSelected !== undefined ? !!s.programSelected : true;
             if (s.totalWeeks) state.totalWeeks = Math.max(8, parseInt(s.totalWeeks, 10) || 8);
             if (s.programId && getAllPrograms().some(p => p.id === s.programId)) state.programId = s.programId;
             saveState();
@@ -5195,6 +5795,9 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
       updateFeaturesDot();
       resetWarmupState(true);
       switchTab('workout');
+      if (!state.onboardingCompleted) {
+        setTimeout(() => openAppTour(0), 220);
+      }
 
       window.addEventListener('pagehide', () => resetWarmupState(true));
       window.addEventListener('beforeunload', () => resetWarmupState(true));
@@ -5203,6 +5806,7 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
           resetWarmupState(!timerRunning);
           if (state.activeTab === 'workout') renderWorkoutView();
         } else if (document.visibilityState === 'visible') {
+          syncStopwatch();
           state.warmupOpen = false;
           if (!timerRunning) resetWarmupState(true);
           else saveState();
@@ -5212,13 +5816,6 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
     }
 
     init();
-  </script>
-  <script>
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('sw.js').catch(() => {});
-      });
-    }
   </script>
 </body>
 </html>
