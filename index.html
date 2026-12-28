@@ -798,10 +798,18 @@
         `;
       };
 
-      const bind = (keepFocus = false) => {
+      const bind = (keepFocus = false, keepScroll = false) => {
         const mb = document.getElementById('modalBody');
+        const prevWrap = document.getElementById('gymSectionsWrap');
+        const prevWrapScroll = keepScroll && prevWrap ? prevWrap.scrollTop : 0;
+        const prevModalScroll = keepScroll && mb ? mb.scrollTop : 0;
         const prevPos = keepFocus && document.getElementById('gymSearchInput') ? document.getElementById('gymSearchInput').selectionStart : null;
         mb.innerHTML = renderBody();
+        const newWrap = document.getElementById('gymSectionsWrap');
+        if (keepScroll) {
+          if (newWrap) newWrap.scrollTop = prevWrapScroll;
+          if (mb) mb.scrollTop = prevModalScroll;
+        }
         const searchEl = document.getElementById('gymSearchInput');
         if (searchEl) {
           if (keepFocus) {
@@ -810,7 +818,7 @@
           }
           searchEl.addEventListener('input', () => {
             searchQ = searchEl.value;
-            bind(true);
+            bind(true, false);
           });
         }
         mb.querySelectorAll('[data-gym-preset]').forEach(btn => {
@@ -818,7 +826,7 @@
             const p = GYM_PRESETS.find(x => x.id === btn.dataset.gymPreset);
             if (!p) return;
             draft = new Set(p.items);
-            bind(false);
+            bind(false, true);
           });
         });
         mb.querySelectorAll('[data-gym-eq]').forEach(btn => {
@@ -833,7 +841,7 @@
             } else {
               draft.add(id);
             }
-            bind(false);
+            bind(false, true);
           });
         });
       };
