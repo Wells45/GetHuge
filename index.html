@@ -346,7 +346,7 @@
 
     function roundWarmupWeight(val) {
       const n = parseFloat(val);
-      if (!n || n <= 0) return null;
+      if (!Number.isFinite(n) || n <= 0) return null;
       return Math.round(n / 5) * 5;
     }
 
@@ -494,17 +494,18 @@
       const n = String(name || '').toLowerCase().trim();
       if (n.includes('ab ') || n.includes('abs') || n.includes('crunch') || n.includes('plank') || n.includes('leg raise') || n.includes('knee raise') || n.includes('rollout') || n.includes('russian twist') || n.includes('dead bug') || n.includes('pallof') || n.includes('hollow body') || n.includes('dragon flag') || n.includes('woodchop')) return 'abs';
       if (n.includes('calf') || n.includes('calg')) return 'calves';
-      if (n.includes('hip thrust') || n.includes('step up') || n.includes('glute') || n.includes('defecit') || n.includes('deficit')) return 'glutes';
+      if (n.includes('glute ham raise')) return 'hamstrings';
+      if (n.includes('hip thrust') || n.includes('step up') || n.includes('glute') || n.includes('abduction') || n.includes('defecit') || n.includes('deficit')) return 'glutes';
       if (n.includes('nordic')) return n.includes('reverse') ? 'quads' : 'hamstrings';
-      if (n.includes('rdl') || n.includes('romanian') || n.includes('deadlift') || n.includes('good morning') || n.includes('leg curl') || n.includes('hyperextension')) return 'hamstrings';
-      if (n.includes('squat') || n.includes('sissy') || n.includes('pistol') || n.includes('pendulum') || n.includes('(quad)') || n === 'heel elevated ss') return 'quads';
-      if (n.includes('shrug')) return 'traps';
-      if (n.includes('pull-up') || n.includes('pull up') || n.includes('pullup') || n.includes('pulldown')) return 'lats';
+      if (n.includes('rdl') || n.includes('romanian') || n.includes('deadlift') || n.includes('good morning') || n.includes('leg curl') || n.includes('hyperextension') || n.includes('back extension')) return 'hamstrings';
+      if (n.includes('squat') || n.includes('sissy') || n.includes('pistol') || n.includes('pendulum') || n.includes('leg press') || n.includes('leg extension') || n.includes('lunge') || n.includes('(quad)') || n === 'heel elevated ss') return 'quads';
+      if (n.includes('shrug') || n.includes('farmer carry')) return 'traps';
+      if (n.includes('pull-up') || n.includes('pull up') || n.includes('pullup') || n.includes('chin-up') || n.includes('chin up') || n.includes('pulldown') || n.includes('pullover')) return 'lats';
       if (/\brow\b/.test(n)) return 'back_row';
-      if (n.includes('pushdown') || n.includes('push down') || n.includes('skull crusher') || n.includes('jm press') || n.includes('tate press') || n.includes('oh db extension') || n.includes('overhead db extension') || n.includes('narrow grip dip') || n.includes('close grip db press') || n.includes('close bb press') || n.includes('close grip pushup')) return 'triceps';
-      if (n.includes('lateral') || n.includes('lat raise') || n.includes('y raise') || n.includes('oh db press') || n.includes('oh bb press') || n.includes('overhead db press') || n.includes('overhead bb press') || n.includes('shoulder press')) return 'shoulders';
+      if (n.includes('tricep') || n.includes('pushdown') || n.includes('push down') || n.includes('skull crusher') || n.includes('jm press') || n.includes('tate press') || n.includes('oh db extension') || n.includes('overhead db extension') || n.includes('narrow grip dip') || n.includes('close grip db press') || n.includes('close bb press') || n.includes('close grip pushup') || n.includes('diamond pushup') || n.includes('diamond push-up')) return 'triceps';
+      if (n.includes('lateral') || n.includes('lat raise') || n.includes('y raise') || n.includes('oh db press') || n.includes('oh bb press') || n.includes('overhead db press') || n.includes('overhead bb press') || n.includes('shoulder press') || n.includes('arnold press') || n.includes('landmine press') || n.includes('face pull') || n.includes('reverse pec deck')) return 'shoulders';
       if (n.includes('curl') || n.includes('preacher')) return 'biceps';
-      if (n.includes('bench') || n.includes('fly') || n.includes('press') || n.includes('dip') || n.includes('push up')) return 'chest';
+      if (n.includes('bench') || n.includes('fly') || n.includes('press') || n.includes('dip') || n.includes('push up') || n.includes('push-up')) return 'chest';
       return 'chest';
     }
 
@@ -1484,37 +1485,7 @@
               saveState();
               populateProgramSelect();
               updateHeaderUI();
-              const resetWarmupState = (zeroValues = true) => {
-        state.warmupOpen = false;
-        if (zeroValues) {
-          state.warmups = {};
-          if (!state.warmupWeights) state.warmupWeights = {};
-          if (!state.warmupWeights[state.programId]) state.warmupWeights[state.programId] = {};
-          if (!state.warmupWeights[state.programId][state.week]) state.warmupWeights[state.programId][state.week] = {};
-          state.warmupWeights[state.programId][state.week][state.dayIndex] = '0';
-        }
-        saveState();
-        document.querySelectorAll('details[open]').forEach(d => d.removeAttribute('open'));
-        if (state.activeTab === 'workout') renderWorkoutView();
-      };
-
-      resetWarmupState(true);
-      switchTab('workout');
-
-      window.addEventListener('pagehide', () => resetWarmupState(true));
-      window.addEventListener('beforeunload', () => resetWarmupState(true));
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'hidden') {
-          resetWarmupState(!timerRunning);
-        } else if (document.visibilityState === 'visible') {
-          state.warmupOpen = false;
-          if (!timerRunning) resetWarmupState(true);
-          else {
-            saveState();
-            if (state.activeTab === 'workout') renderWorkoutView();
-          }
-        }
-      });
+              switchTab('workout');
               showToast(`Deleted "${editExisting.name}".`, 'info');
             }
           }] : []),
@@ -5058,9 +5029,17 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
             if (typeof s.smartRest === 'boolean') state.smartRest = s.smartRest;
             if (Array.isArray(s.history)) state.history = s.history;
             if (s.unit === 'lbs' || s.unit === 'kg') state.unit = s.unit;
+            if (Array.isArray(s.archivedBlocks)) state.archivedBlocks = s.archivedBlocks;
+            if (s.warmupPcts && typeof s.warmupPcts === 'object') {
+              state.warmupPcts = Object.assign({ w1: 50, w2: 75, w3: 100 }, s.warmupPcts);
+            }
+            if (s.weekOrders && typeof s.weekOrders === 'object') state.weekOrders = s.weekOrders;
+            if (s.theme === 'dark' || s.theme === 'light') state.theme = s.theme;
+            if (typeof s.accent === 'string' && s.accent) state.accent = s.accent;
             if (s.totalWeeks) state.totalWeeks = Math.max(8, parseInt(s.totalWeeks, 10) || 8);
             if (s.programId && getAllPrograms().some(p => p.id === s.programId)) state.programId = s.programId;
             saveState();
+            applyThemeAndAccent();
             populateProgramSelect();
             updateHeaderUI();
             switchTab(state.activeTab);
@@ -5115,7 +5094,35 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
         document.addEventListener(evt, (e) => e.preventDefault(), { passive: false });
       });
 
+      const resetWarmupState = (zeroValues = true) => {
+        state.warmupOpen = false;
+        if (zeroValues) {
+          state.warmups = {};
+          if (!state.warmupWeights) state.warmupWeights = {};
+          if (!state.warmupWeights[state.programId]) state.warmupWeights[state.programId] = {};
+          if (!state.warmupWeights[state.programId][state.week]) state.warmupWeights[state.programId][state.week] = {};
+          state.warmupWeights[state.programId][state.week][state.dayIndex] = '0';
+        }
+        saveState();
+        document.querySelectorAll('details[open]').forEach(d => d.removeAttribute('open'));
+      };
+
+      resetWarmupState(true);
       switchTab('workout');
+
+      window.addEventListener('pagehide', () => resetWarmupState(true));
+      window.addEventListener('beforeunload', () => resetWarmupState(true));
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+          resetWarmupState(!timerRunning);
+          if (state.activeTab === 'workout') renderWorkoutView();
+        } else if (document.visibilityState === 'visible') {
+          state.warmupOpen = false;
+          if (!timerRunning) resetWarmupState(true);
+          else saveState();
+          if (state.activeTab === 'workout') renderWorkoutView();
+        }
+      });
     }
 
     init();
