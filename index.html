@@ -4632,6 +4632,7 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
           warmupPcts: state.warmupPcts,
           theme: state.theme,
           accent: state.accent,
+          seenFeatures: state.seenFeatures || [],
           archivedBlocks: state.archivedBlocks || [],
           history: state.history
         }
@@ -4764,6 +4765,9 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
               <i data-lucide="upload" class="w-3.5 h-3.5"></i> Import JSON
             </button>
           </div>
+          <p class="w-full text-[11px] text-zinc-400 leading-snug pt-2 border-t border-zinc-800/80">
+            <strong class="text-zinc-300">Export CSV</strong> downloads a spreadsheet for Excel/Sheets. <strong class="text-zinc-300">Backup JSON</strong> saves a full copy of your logs, custom programs, and settings to move devices or restore anytime with <strong class="text-zinc-300">Import JSON</strong>.
+          </p>
         </div>
 
         <div class="space-y-3">${listHtml}</div>
