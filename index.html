@@ -352,6 +352,7 @@
 
     function getWarmupBaseWeight(programId, week, dayIndex) {
       const saved = state.warmupWeights?.[programId]?.[week]?.[dayIndex];
+      if (saved === '0') return '';
       if (saved !== undefined && saved !== '') return saved;
       const firstSet = state.logs?.[programId]?.[week]?.[dayIndex]?.[0]?.sets?.[0]?.weight;
       if (firstSet !== undefined && firstSet !== '') return firstSet;
@@ -475,11 +476,23 @@
           'Seated Calf Raise', 'Leg Press Calf Raise', 'Smith Machine Calf Raise',
           'Donkey Calf Raise', 'Deficit Step Calf Raise'
         ]
+      },
+      abs: {
+        label: 'Abs',
+        color: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+        exercises: [
+          'Hanging Leg Raise', 'Hanging Knee Raise', "Captain's Chair Leg Raise",
+          'Cable Crunch', 'Ab Wheel Rollout', 'Weighted Crunch', 'Decline Crunch',
+          'Reverse Crunch', 'Plank', 'Weighted Plank', 'Side Plank', 'Russian Twist',
+          'Dead Bug', 'Pallof Press', 'Bicycle Crunch', 'Hollow Body Hold',
+          'Dragon Flag', 'Woodchopper'
+        ]
       }
     };
 
     function getMuscleGroupId(name) {
       const n = String(name || '').toLowerCase().trim();
+      if (n.includes('ab ') || n.includes('abs') || n.includes('crunch') || n.includes('plank') || n.includes('leg raise') || n.includes('knee raise') || n.includes('rollout') || n.includes('russian twist') || n.includes('dead bug') || n.includes('pallof') || n.includes('hollow body') || n.includes('dragon flag') || n.includes('woodchop')) return 'abs';
       if (n.includes('calf') || n.includes('calg')) return 'calves';
       if (n.includes('hip thrust') || n.includes('step up') || n.includes('glute') || n.includes('defecit') || n.includes('deficit')) return 'glutes';
       if (n.includes('nordic')) return n.includes('reverse') ? 'quads' : 'hamstrings';
@@ -1436,12 +1449,18 @@
                   ${buildMuscleFilterOptionsHtml()}
                 </select>
               </div>
+              <select id="cpExPresetSelect" aria-label="Choose exercise"
+                class="w-full min-w-0 px-2.5 py-2 rounded-xl border border-zinc-700 bg-zinc-800 text-zinc-100 text-xs focus:outline-none focus:ring-2 focus:ring-red-500 cursor-pointer">
+                <option value="">Select from library...</option>
+                ${buildExerciseDropdownHtml('all')}
+              </select>
               <div class="flex gap-2">
-                <select id="cpExPresetSelect" aria-label="Choose exercise"
-                  class="flex-1 min-w-0 px-2.5 py-2 rounded-xl border border-zinc-700 bg-zinc-800 text-zinc-100 text-xs focus:outline-none focus:ring-2 focus:ring-red-500 cursor-pointer">
-                  <option value="">Select exercise...</option>
-                  ${buildExerciseDropdownHtml('all')}
-                </select>
+                <input id="cpExCustomInput" type="text" placeholder="Or type a custom exercise..."
+                  class="flex-1 min-w-0 px-2.5 py-2 rounded-xl border border-zinc-700 bg-zinc-800 text-zinc-100 placeholder:text-zinc-500 text-xs focus:outline-none focus:ring-2 focus:ring-red-500" />
+                <input id="cpExSetsInput" type="number" min="1" max="20" value="2" aria-label="Sets" title="Sets"
+                  class="w-12 px-1.5 py-2 rounded-xl border border-zinc-700 bg-zinc-800 text-zinc-100 text-xs text-center tabular-nums focus:outline-none focus:ring-2 focus:ring-red-500" />
+                <input id="cpExRepsInput" type="text" value="8-12" placeholder="Reps" aria-label="Reps" title="Reps"
+                  class="w-16 px-1.5 py-2 rounded-xl border border-zinc-700 bg-zinc-800 text-zinc-100 text-xs text-center tabular-nums focus:outline-none focus:ring-2 focus:ring-red-500" />
                 <button id="cpAddExBtn" type="button"
                   class="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-red-600 border border-zinc-700 hover:border-red-600 text-zinc-100 hover:text-white text-xs font-bold transition cursor-pointer shrink-0">
                   + Add
@@ -1465,9 +1484,37 @@
               saveState();
               populateProgramSelect();
               updateHeaderUI();
-              state.warmupOpen = false;
-      document.querySelectorAll('details[open]').forEach(d => d.removeAttribute('open'));
+              const resetWarmupState = (zeroValues = true) => {
+        state.warmupOpen = false;
+        if (zeroValues) {
+          state.warmups = {};
+          if (!state.warmupWeights) state.warmupWeights = {};
+          if (!state.warmupWeights[state.programId]) state.warmupWeights[state.programId] = {};
+          if (!state.warmupWeights[state.programId][state.week]) state.warmupWeights[state.programId][state.week] = {};
+          state.warmupWeights[state.programId][state.week][state.dayIndex] = '0';
+        }
+        saveState();
+        document.querySelectorAll('details[open]').forEach(d => d.removeAttribute('open'));
+        if (state.activeTab === 'workout') renderWorkoutView();
+      };
+
+      resetWarmupState(true);
       switchTab('workout');
+
+      window.addEventListener('pagehide', () => resetWarmupState(true));
+      window.addEventListener('beforeunload', () => resetWarmupState(true));
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+          resetWarmupState(!timerRunning);
+        } else if (document.visibilityState === 'visible') {
+          state.warmupOpen = false;
+          if (!timerRunning) resetWarmupState(true);
+          else {
+            saveState();
+            if (state.activeTab === 'workout') renderWorkoutView();
+          }
+        }
+      });
               showToast(`Deleted "${editExisting.name}".`, 'info');
             }
           }] : []),
@@ -1565,24 +1612,43 @@
 
       const cpGrp = document.getElementById('cpExGroupSelect');
       const cpPre = document.getElementById('cpExPresetSelect');
+      const cpCustom = document.getElementById('cpExCustomInput');
+      const cpSets = document.getElementById('cpExSetsInput');
+      const cpReps = document.getElementById('cpExRepsInput');
       const cpAddEx = document.getElementById('cpAddExBtn');
       if (cpGrp && cpPre) {
         cpGrp.addEventListener('change', () => {
-          cpPre.innerHTML = `<option value="">Select exercise...</option>${buildExerciseDropdownHtml(cpGrp.value)}`;
+          cpPre.innerHTML = `<option value="">Select from library...</option>${buildExerciseDropdownHtml(cpGrp.value)}`;
         });
       }
-      if (cpAddEx && cpPre) {
-        cpAddEx.addEventListener('click', () => {
-          const daySel = document.getElementById('cpExDaySelect');
-          const dIdx = parseInt(daySel ? daySel.value : '0', 10) || 0;
-          const exName = (cpPre.value || '').trim();
-          if (!exName) { showToast('Pick an exercise from the dropdown.', 'warning'); return; }
-          if (!draftDays[dIdx]) return;
-          if (!Array.isArray(draftDays[dIdx].exercises)) draftDays[dIdx].exercises = [];
-          draftDays[dIdx].exercises.push({ name: exName, sets: 2, reps: '8-12', prescription: '2x8-12', note: '' });
-          cpPre.value = '';
-          renderDraftDays();
-          showToast(`Added ${exName} to ${draftDays[dIdx].focus || 'Day ' + (dIdx + 1)}.`, 'success');
+      if (cpPre && cpCustom) {
+        cpPre.addEventListener('change', () => {
+          if (cpPre.value) cpCustom.value = '';
+        });
+        cpCustom.addEventListener('input', () => {
+          if (cpCustom.value.trim()) cpPre.value = '';
+        });
+      }
+      const addDraftExercise = () => {
+        const daySel = document.getElementById('cpExDaySelect');
+        const dIdx = parseInt(daySel ? daySel.value : '0', 10) || 0;
+        const typedName = cpCustom ? cpCustom.value.trim() : '';
+        const exName = typedName || (cpPre ? (cpPre.value || '').trim() : '');
+        if (!exName) { showToast('Pick an exercise or type a custom name.', 'warning'); return; }
+        if (!draftDays[dIdx]) return;
+        const sets = Math.max(1, parseInt(cpSets ? cpSets.value : '2', 10) || 2);
+        const reps = ((cpReps ? cpReps.value : '') || '8-12').trim();
+        if (!Array.isArray(draftDays[dIdx].exercises)) draftDays[dIdx].exercises = [];
+        draftDays[dIdx].exercises.push({ name: exName, sets, reps, prescription: `${sets}x${reps}`, note: '' });
+        if (cpPre) cpPre.value = '';
+        if (cpCustom) cpCustom.value = '';
+        renderDraftDays();
+        showToast(`Added ${exName} (${sets}x${reps}) to ${draftDays[dIdx].focus || 'Day ' + (dIdx + 1)}.`, 'success');
+      };
+      if (cpAddEx) cpAddEx.addEventListener('click', addDraftExercise);
+      if (cpCustom) {
+        cpCustom.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); addDraftExercise(); }
         });
       }
 
