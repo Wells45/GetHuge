@@ -1561,6 +1561,7 @@
         accent: 'red',
         seenFeatures: [],
         onboardingCompleted: false,
+        onboardingVersionSeen: 0,
         programSelected: false,
         gymEquipment: null,
         // Ordered lightest -> heaviest
@@ -1593,6 +1594,7 @@
         merged.totalWeeks = Math.max(8, parseInt(merged.totalWeeks, 10) || 8);
         if (merged.week > merged.totalWeeks) merged.week = merged.totalWeeks;
         if (parsed.onboardingCompleted === undefined) merged.onboardingCompleted = true;
+        if (parsed.onboardingVersionSeen === undefined) merged.onboardingVersionSeen = 0;
         if (parsed.programSelected === undefined) merged.programSelected = true;
         return ensureSampleWeekOne(merged);
       } catch (e) {
@@ -4236,24 +4238,10 @@
             class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-zinc-700 text-zinc-300 hover:bg-red-500/15 hover:text-red-300 hover:border-red-500/40 text-xs sm:text-sm font-semibold transition cursor-pointer">
             <i data-lucide="trash-2" class="w-4 h-4"></i> Clear Day
           </button>
-          ${(() => {
-            const isAlreadySaved = stats.done > 0 && Array.isArray(state.history) && state.history.some(h =>
-              h.programId === prog.id &&
-              h.week === state.week &&
-              h.dayLabel === day.day &&
-              h.setsCompleted === stats.done &&
-              Math.abs((h.volume || 0) - stats.volume) < 0.01
-            );
-            return isAlreadySaved
-              ? `<button id="finishSessionBtn" type="button" disabled
-                  class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 border border-emerald-500/60 text-white text-sm font-bold shadow-sm cursor-default opacity-95">
-                  <i data-lucide="check-circle-2" class="w-4 h-4"></i> Saved!
-                </button>`
-              : `<button id="finishSessionBtn" type="button"
-                  class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-bold transition shadow-sm cursor-pointer">
-                  <i data-lucide="check-circle" class="w-4 h-4"></i> Finish &amp; Save Session
-                </button>`;
-          })()}
+          <button id="finishSessionBtn" type="button"
+            class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-bold transition shadow-sm cursor-pointer">
+            <i data-lucide="check-circle" class="w-4 h-4"></i> Finish &amp; Save Session
+          </button>
         </div>
       `;
 
@@ -4366,11 +4354,84 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
         });
       });
 
+      function buildSessionSnapshotData() {
+        const st = getDayStats(prog.id, state.week, state.dayIndex);
+        const exercises = activeExercises.map((origEx, exIdx) => {
+          const eff = getEffectiveExercise(prog.id, state.week, state.dayIndex, exIdx, origEx);
+          return {
+            name: eff.name,
+            prescription: eff.prescription,
+            band: formatBandList(getEffectiveBandForEntry(prog.id, state.week, state.dayIndex, exIdx).bands),
+            note: dayLog[exIdx].note || '',
+            sets: dayLog[exIdx].sets.filter(s => s.done).map(s => ({
+              weight: String(s.weight ?? '').trim(),
+              reps: String(s.reps ?? '').trim(),
+              band: formatBandList(normalizeBandList(s.bands || s.band))
+            }))
+          };
+        }).filter(e => e.sets.length > 0);
+        const sig = JSON.stringify({ unit: state.unit, done: st.done, exercises });
+        return { st, exercises, sig };
+      }
+
+      function findExistingHistoryIndex() {
+        if (!Array.isArray(state.history)) return -1;
+        return state.history.findIndex(h =>
+          h.programId === prog.id &&
+          Number(h.week) === Number(state.week) &&
+          (h.dayIndex !== undefined ? Number(h.dayIndex) === Number(state.dayIndex) : h.dayLabel === day.day)
+        );
+      }
+
+      function getHistoryEntrySig(h) {
+        if (!h) return '';
+        if (h.sig) return h.sig;
+        const normEx = (h.exercises || []).map(e => ({
+          name: e.name,
+          prescription: e.prescription,
+          band: e.band || '',
+          note: e.note || '',
+          sets: (e.sets || []).map(s => ({
+            weight: String(s.weight ?? '').trim(),
+            reps: String(s.reps ?? '').trim(),
+            band: s.band || ''
+          }))
+        }));
+        return JSON.stringify({ unit: h.unit, done: h.setsCompleted, exercises: normEx });
+      }
+
+      function syncFinishButtonState() {
+        const btn = document.getElementById('finishSessionBtn');
+        if (!btn) return;
+        const { st, sig } = buildSessionSnapshotData();
+        const existingIdx = findExistingHistoryIndex();
+        if (existingIdx >= 0 && st.done > 0) {
+          const existingSig = getHistoryEntrySig(state.history[existingIdx]);
+          if (existingSig === sig) {
+            btn.disabled = true;
+            btn.className = 'inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 border border-emerald-500/60 text-white text-sm font-bold shadow-sm cursor-default opacity-95';
+            btn.innerHTML = '<i data-lucide="check-circle-2" class="w-4 h-4"></i> Saved!';
+            lucide.createIcons();
+            return;
+          }
+          btn.disabled = false;
+          btn.className = 'inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-sm font-bold transition shadow-sm cursor-pointer';
+          btn.innerHTML = '<i data-lucide="refresh-cw" class="w-4 h-4"></i> Update Saved Session';
+          lucide.createIcons();
+          return;
+        }
+        btn.disabled = false;
+        btn.className = 'inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-bold transition shadow-sm cursor-pointer';
+        btn.innerHTML = '<i data-lucide="check-circle" class="w-4 h-4"></i> Finish &amp; Save Session';
+        lucide.createIcons();
+      }
+
       function updateStatsLive() {
         const st = getDayStats(prog.id, state.week, state.dayIndex);
         const pctNow = st.total > 0 ? Math.round((st.done / st.total) * 100) : 0;
         const bar = container.querySelector('.bg-red-500.rounded-full');
         if (bar) bar.style.width = `${pctNow}%`;
+        syncFinishButtonState();
       }
 
       container.querySelectorAll('.set-done-btn').forEach(btn => {
@@ -4867,6 +4928,7 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
           const exIdx = parseInt(inp.dataset.ex, 10);
           dayLog[exIdx].note = inp.value;
           saveState();
+          syncFinishButtonState();
         });
       });
 
@@ -4895,53 +4957,54 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
         });
       });
 
+      syncFinishButtonState();
+
       document.getElementById('finishSessionBtn').addEventListener('click', () => {
-        const st = getDayStats(prog.id, state.week, state.dayIndex);
+        const { st, exercises, sig } = buildSessionSnapshotData();
         if (st.done === 0) {
           showToast('Check off at least one completed set before saving.', 'warning');
           return;
         }
-        const alreadySaved = Array.isArray(state.history) && state.history.some(h =>
-          h.programId === prog.id &&
-          h.week === state.week &&
-          h.dayLabel === day.day &&
-          h.setsCompleted === st.done &&
-          Math.abs((h.volume || 0) - st.volume) < 0.01
-        );
-        if (alreadySaved) {
-          showToast('This workout is already saved to History.', 'info');
+        if (!Array.isArray(state.history)) state.history = [];
+        const existingIdx = findExistingHistoryIndex();
+        const isUpdate = existingIdx >= 0;
+
+        if (isUpdate && getHistoryEntrySig(state.history[existingIdx]) === sig) {
+          syncFinishButtonState();
+          showToast('This workout is already up to date in History.', 'info');
           return;
         }
+
+        const existing = isUpdate ? state.history[existingIdx] : null;
         const snapshot = {
-          id: 'sess_' + Date.now(),
-          date: new Date().toISOString(),
+          id: existing ? existing.id : ('sess_' + Date.now()),
+          date: existing ? existing.date : new Date().toISOString(),
+          updatedAt: isUpdate ? new Date().toISOString() : undefined,
           programId: prog.id,
           programName: prog.name,
           week: state.week,
+          dayIndex: state.dayIndex,
           dayLabel: day.day,
           focus: day.focus,
           unit: state.unit,
           setsCompleted: st.done,
           totalSets: st.total,
           volume: st.volume,
-          durationSec: sessionSeconds,
-          exercises: activeExercises.map((origEx, exIdx) => {
-            const eff = getEffectiveExercise(prog.id, state.week, state.dayIndex, exIdx, origEx);
-            return {
-              name: eff.name,
-              prescription: eff.prescription,
-              band: formatBandList(getEffectiveBandForEntry(prog.id, state.week, state.dayIndex, exIdx).bands),
-              note: dayLog[exIdx].note || '',
-              sets: dayLog[exIdx].sets.filter(s => s.done).map(s => ({ weight: s.weight, reps: s.reps, band: formatBandList(normalizeBandList(s.bands || s.band)) }))
-            };
-          }).filter(e => e.sets.length > 0)
+          durationSec: sessionSeconds > 0 ? sessionSeconds : (existing ? (existing.durationSec || 0) : 0),
+          sig,
+          exercises
         };
-        state.history.unshift(snapshot);
+
+        if (isUpdate) {
+          state.history[existingIdx] = snapshot;
+        } else {
+          state.history.unshift(snapshot);
+        }
         resetTimersForNavigation();
         saveState();
-        renderWorkoutView();
+        syncFinishButtonState();
         openModal({
-          title: 'Session Saved!',
+          title: isUpdate ? 'Session Updated!' : 'Session Saved!',
           bodyHtml: `
             <div class="grid grid-cols-3 gap-2 text-center py-2">
               <div class="bg-zinc-800/60 rounded-xl p-3 border border-zinc-700">
@@ -5608,6 +5671,7 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
           accent: state.accent,
           seenFeatures: state.seenFeatures || [],
           onboardingCompleted: !!state.onboardingCompleted,
+          onboardingVersionSeen: Number(state.onboardingVersionSeen) || 0,
           programSelected: !!state.programSelected,
           gymEquipment: Array.isArray(state.gymEquipment) ? state.gymEquipment : null,
           archivedBlocks: state.archivedBlocks || [],
@@ -5862,17 +5926,16 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
       ];
 
       function openAppTour(stepIdx = 0, chainGymSetup = false) {
-        if (!state.onboardingCompleted) {
+        if (!state.onboardingCompleted || (Number(state.onboardingVersionSeen) || 0) < 2) {
           state.onboardingCompleted = true;
+          state.onboardingVersionSeen = 2;
           saveState();
         }
         const finishToGym = chainGymSetup
           ? () => {
-              if (!Array.isArray(state.gymEquipment)) {
-                openGymModal(() => {
-                  if (state.activeTab === 'workout') renderWorkoutView();
-                });
-              }
+              openGymModal(() => {
+                if (state.activeTab === 'workout') renderWorkoutView();
+              });
             }
           : null;
         const total = APP_TOUR_STEPS.length;
@@ -6278,6 +6341,7 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
             if (typeof s.accent === 'string' && s.accent) state.accent = s.accent;
             if (Array.isArray(s.seenFeatures)) state.seenFeatures = s.seenFeatures;
             state.onboardingCompleted = s.onboardingCompleted !== undefined ? !!s.onboardingCompleted : true;
+            state.onboardingVersionSeen = s.onboardingVersionSeen !== undefined ? (Number(s.onboardingVersionSeen) || 0) : 2;
             state.programSelected = s.programSelected !== undefined ? !!s.programSelected : true;
             if (Array.isArray(s.gymEquipment)) state.gymEquipment = s.gymEquipment;
             else if (s.gymEquipment === null) state.gymEquipment = null;
@@ -6355,7 +6419,7 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
       updateFeaturesDot();
       resetWarmupState(true);
       switchTab('workout');
-      if (!state.onboardingCompleted) {
+      if ((Number(state.onboardingVersionSeen) || 0) < 2) {
         setTimeout(() => openAppTour(0, true), 220);
       }
 
