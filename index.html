@@ -6027,6 +6027,78 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     }
 
+    function getAllExerciseRecords() {
+      const records = {}; // exerciseName -> [{ label, maxWeight, e1rm, volume }]
+      const prog = getProgram();
+
+      // Include archived cycles first so long-term progression never resets
+      const archives = (state.archivedBlocks || []).filter(b => b.programId === prog.id);
+      archives.forEach(arch => {
+        const archDays = arch.days || getProgramDays(prog.id);
+        Object.keys(arch.logs || {}).sort((a, b) => Number(a) - Number(b)).forEach(wStr => {
+          const w = Number(wStr);
+          archDays.forEach((day, dIdx) => {
+            (day.exercises || []).forEach((origEx, exIdx) => {
+              const subName = arch.subs?.[w]?.[dIdx]?.[exIdx] || arch.subs?.all?.[dIdx]?.[exIdx];
+              const name = subName || origEx.name;
+              const entry = arch.logs?.[w]?.[dIdx]?.[exIdx];
+              if (!entry || !Array.isArray(entry.sets)) return;
+              const doneSets = entry.sets.filter(s => s && s.done && parseWeightForMath(s.weight).value > 0 && parseFloat(s.reps) > 0);
+              if (doneSets.length === 0) return;
+              let maxW = 0, best1RM = 0, vol = 0;
+              doneSets.forEach(s => {
+                const wt = parseWeightForMath(s.weight).value;
+                const rp = parseFloat(s.reps);
+                if (wt > maxW) maxW = wt;
+                const est = wt * (1 + rp / 30);
+                if (est > best1RM) best1RM = est;
+                vol += wt * rp;
+              });
+              if (!records[name]) records[name] = [];
+              records[name].push({
+                label: `C${arch.cycleNum} Wk ${w} · ${day.day.slice(0, 3)}`,
+                maxWeight: Math.round(maxW * 10) / 10,
+                e1rm: Math.round(best1RM * 10) / 10,
+                volume: Math.round(vol)
+              });
+            });
+          });
+        });
+      });
+
+      getWeekList().forEach(w => {
+        getProgramDays(prog.id).forEach((day, dIdx) => {
+          getDayExercises(prog.id, dIdx).forEach((origEx, exIdx) => {
+            const ex = getEffectiveExercise(prog.id, w, dIdx, exIdx, origEx);
+            const entry = state.logs?.[prog.id]?.[w]?.[dIdx]?.[exIdx];
+            if (!entry) return;
+            const doneSets = entry.sets.filter(s => s.done && parseWeightForMath(s.weight).value > 0 && parseFloat(s.reps) > 0);
+            if (doneSets.length === 0) return;
+            let maxW = 0, best1RM = 0, vol = 0;
+            doneSets.forEach(s => {
+              const wt = parseWeightForMath(s.weight).value;
+              const rp = parseFloat(s.reps);
+              if (wt > maxW) maxW = wt;
+              const est = wt * (1 + rp / 30);
+              if (est > best1RM) best1RM = est;
+              vol += wt * rp;
+            });
+            if (!records[ex.name]) records[ex.name] = [];
+            records[ex.name].push({
+              label: `Wk ${w} · ${day.day.slice(0, 3)}`,
+              maxWeight: Math.round(maxW * 10) / 10,
+              e1rm: Math.round(best1RM * 10) / 10,
+              volume: Math.round(vol)
+            });
+          });
+        });
+      });
+      return records;
+    }
+
+    let progressCalYear = new Date().getFullYear();
+    let progressCalMonth = new Date().getMonth();
+
     function buildProgressCalendarHtml() {
       const monthLabel = new Date(progressCalYear, progressCalMonth, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
       const firstDay = new Date(progressCalYear, progressCalMonth, 1).getDay();
