@@ -1599,7 +1599,7 @@
         const parsed = JSON.parse(raw);
         const merged = Object.assign(defaultState(), parsed);
         merged.warmupPcts = Object.assign({ w1: 50, w2: 75, w3: 100 }, parsed.warmupPcts || {});
-        merged.totalWeeks = Math.max(8, parseInt(merged.totalWeeks, 10) || 8);
+        merged.totalWeeks = Math.max(1, parseInt(merged.totalWeeks, 10) || 8);
         if (merged.week > merged.totalWeeks) merged.week = merged.totalWeeks;
         if (parsed.onboardingCompleted === undefined) merged.onboardingCompleted = true;
         if (parsed.onboardingVersionSeen === undefined) merged.onboardingVersionSeen = 0;
@@ -1748,7 +1748,7 @@
       const parsed = JSON.parse(rawStr);
       const merged = Object.assign(defaultState(), parsed);
       merged.warmupPcts = Object.assign({ w1: 50, w2: 75, w3: 100 }, parsed.warmupPcts || {});
-      merged.totalWeeks = Math.max(8, parseInt(merged.totalWeeks, 10) || 8);
+      merged.totalWeeks = Math.max(1, parseInt(merged.totalWeeks, 10) || 8);
       if (merged.week > merged.totalWeeks) merged.week = merged.totalWeeks;
       state = ensureSampleWeekOne(merged);
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
@@ -2617,6 +2617,56 @@
       if (state.activeTab === 'workout') renderWorkoutView();
       else if (state.activeTab === 'overview') renderOverviewView();
       else if (state.activeTab === 'progress') renderProgressView();
+    }
+
+    function removeLastWeek() {
+      const curTotal = Math.max(1, parseInt(state.totalWeeks, 10) || 8);
+      if (curTotal <= 1) {
+        showToast('Keep at least 1 week in your block.', 'warning');
+        return;
+      }
+      const prog = getProgram();
+      const targetWeek = curTotal;
+      const st = getWeekStats(prog.id, targetWeek);
+
+      const applyRemove = (clearLogs = false) => {
+        if (clearLogs) {
+          saveSafetySnapshot(`Before removing Week ${targetWeek}`);
+          if (state.logs?.[prog.id]?.[targetWeek]) delete state.logs[prog.id][targetWeek];
+          if (state.warmups?.[prog.id]?.[targetWeek]) delete state.warmups[prog.id][targetWeek];
+          if (state.warmupWeights?.[prog.id]?.[targetWeek]) delete state.warmupWeights[prog.id][targetWeek];
+          if (state.weekOrders?.[prog.id]?.[targetWeek]) delete state.weekOrders[prog.id][targetWeek];
+        }
+        state.totalWeeks = curTotal - 1;
+        if (state.week > state.totalWeeks) state.week = state.totalWeeks;
+        resetTimersForNavigation();
+        saveState();
+        updateHeaderUI();
+        showToast(`Removed Week ${targetWeek}.`, 'info');
+        if (state.activeTab === 'workout') renderWorkoutView();
+        else if (state.activeTab === 'overview') renderOverviewView();
+        else if (state.activeTab === 'progress') renderProgressView();
+      };
+
+      if (st.done > 0) {
+        openModal({
+          title: `Remove Week ${targetWeek}?`,
+          bodyHtml: `
+            <p class="text-sm text-zinc-300"><strong>Week ${targetWeek}</strong> has <strong>${st.done} completed set${st.done === 1 ? '' : 's'}</strong> logged in ${escapeHtml(prog.name)}.</p>
+            <p class="text-xs text-zinc-400 mt-2">Removing it deletes Week ${targetWeek}'s logs (a recovery snapshot will be saved automatically in History → Snapshots).</p>
+          `,
+          actions: [
+            { label: 'Cancel', className: 'px-3.5 py-2 rounded-xl border border-zinc-700 text-zinc-200 text-xs sm:text-sm font-semibold hover:bg-zinc-800 cursor-pointer' },
+            {
+              label: `Remove Week ${targetWeek}`,
+              className: 'px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-bold cursor-pointer',
+              onClick: () => applyRemove(true)
+            }
+          ]
+        });
+      } else {
+        applyRemove(false);
+      }
     }
 
 
@@ -5327,6 +5377,7 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
 
     // Minimal Overview Matrix state
     let overviewCollapsedDays = new Set();
+    let overviewCycleId = 'current';
 
     function ovCalcE1rm(weightVal, repsVal) {
       const wt = parseWeightForMath(weightVal).value;
@@ -5351,9 +5402,9 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
       return best;
     }
 
-    function ovFormatCellLabel(progId, w, dIdx, exIdx, s) {
+    function ovFormatCellLabel(progId, w, dIdx, exIdx, s, isArchived = false) {
       const sBand = formatBandList(normalizeBandList(s.bands || s.band));
-      const eBand = formatBandList(getEffectiveBandForEntry(progId, w, dIdx, exIdx).bands);
+      const eBand = isArchived ? '' : formatBandList(getEffectiveBandForEntry(progId, w, dIdx, exIdx).bands);
       const effBandLbl = sBand || eBand;
       if (effBandLbl && !s.weight) return `${effBandLbl}×${s.reps || '?'}`;
       if (s.weight !== '' || s.reps !== '') return `${s.weight || 'BW'}×${s.reps || '?'}`;
@@ -5454,20 +5505,25 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
       renderSets();
     }
 
-    function openOverviewPeekModal(progId, dIdx, exIdx) {
-      const origEx = getDayExercises(progId, dIdx)[exIdx];
+    function openOverviewPeekModal(progId, dIdx, exIdx, activeArchive = null) {
+      const daysSrc = activeArchive ? (activeArchive.days || getProgramDays(progId)) : getProgramDays(progId);
+      const origEx = daysSrc?.[dIdx]?.exercises?.[exIdx];
       if (!origEx) return;
-      const ex = getEffectiveExercise(progId, state.week, dIdx, exIdx, origEx);
-      const weeks = getWeekList();
+      const ex = activeArchive
+        ? { ...origEx, name: (activeArchive.subs?.[1]?.[dIdx]?.[exIdx] || activeArchive.subs?.all?.[dIdx]?.[exIdx] || origEx.name) }
+        : getEffectiveExercise(progId, state.week, dIdx, exIdx, origEx);
+      const logsSrc = activeArchive ? (activeArchive.logs || {}) : (state.logs?.[progId] || {});
+      const wkCount = activeArchive ? Math.max(1, parseInt(activeArchive.totalWeeks, 10) || 1) : Math.max(1, parseInt(state.totalWeeks, 10) || 8);
+      const unitLbl = activeArchive ? (activeArchive.unit || state.unit) : state.unit;
       const points = [];
-      weeks.forEach(w => {
-        const entry = state.logs?.[progId]?.[w]?.[dIdx]?.[exIdx];
+      for (let w = 1; w <= wkCount; w++) {
+        const entry = logsSrc?.[w]?.[dIdx]?.[exIdx];
         const best = ovGetBestSet(entry?.sets);
         if (best) {
           const val = Math.round(ovCalcE1rm(best.weight, best.reps));
           if (val > 0) points.push({ w, val });
         }
-      });
+      }
 
       let chartHtml = '<p class="text-xs text-zinc-500 py-4 text-center">No logged sets with weight &amp; reps yet.</p>';
       if (points.length) {
@@ -5487,8 +5543,8 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
         chartHtml = `
           <div class="space-y-3">
             <div class="flex items-baseline justify-between">
-              <div class="text-xl font-bold text-zinc-100 tabular-nums">${last} ${escapeHtml(state.unit)} <span class="text-xs font-medium text-zinc-500">est. 1RM</span></div>
-              ${delta ? `<span class="text-xs font-semibold tabular-nums ${delta > 0 ? 'text-emerald-400' : 'text-zinc-400'}">${delta > 0 ? '+' : ''}${delta} ${escapeHtml(state.unit)}</span>` : ''}
+              <div class="text-xl font-bold text-zinc-100 tabular-nums">${last} ${escapeHtml(unitLbl)} <span class="text-xs font-medium text-zinc-500">est. 1RM</span></div>
+              ${delta ? `<span class="text-xs font-semibold tabular-nums ${delta > 0 ? 'text-emerald-400' : 'text-zinc-400'}">${delta > 0 ? '+' : ''}${delta} ${escapeHtml(unitLbl)}</span>` : ''}
             </div>
             <div class="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5">
               <svg viewBox="0 0 ${W} ${H}" class="w-full h-24 block">
@@ -5513,26 +5569,151 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
       });
     }
 
+    function openNewCycleModal(prog, totalBlockDone, totalBlockVol) {
+      const existingArchives = (state.archivedBlocks || []).filter(b => b.programId === prog.id);
+      const nextCycleNum = existingArchives.length + 1;
+      openModal({
+        title: `Start New Cycle — ${prog.name}`,
+        bodyHtml: `
+          <p class="text-sm text-zinc-300">Archive your current <strong>${state.totalWeeks}-week</strong> block as <strong>Cycle ${nextCycleNum}</strong> and clear the template so you can start fresh later.</p>
+          <p class="text-xs text-zinc-400">Your archived cycle stays viewable in the cycle dropdown above and remains included in your <strong>Progress</strong> strength charts.</p>
+        `,
+        actions: [
+          { label: 'Cancel', className: 'px-3.5 py-2 rounded-xl border border-zinc-700 text-zinc-200 text-xs sm:text-sm font-semibold hover:bg-zinc-800/70 cursor-pointer' },
+          {
+            label: 'Clear Only',
+            className: 'px-3.5 py-2 rounded-xl border border-red-500/40 bg-red-500/10 text-red-300 hover:bg-red-500/20 text-xs sm:text-sm font-semibold cursor-pointer',
+            onClick: () => {
+              saveSafetySnapshot(`Before clearing ${prog.name}`);
+              if (!Array.isArray(state.archivedBlocks)) state.archivedBlocks = [];
+              delete state.logs[prog.id];
+              delete state.warmups[prog.id];
+              if (state.warmupWeights) delete state.warmupWeights[prog.id];
+              if (state.subs) delete state.subs[prog.id];
+              state.week = 1;
+              state.dayIndex = 0;
+              overviewCycleId = 'current';
+              resetTimersForNavigation();
+              saveState();
+              renderOverviewView();
+              showToast(`${prog.name} cleared.`, 'info');
+            }
+          },
+          {
+            label: `Archive & Start Fresh`,
+            className: 'px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-bold cursor-pointer',
+            onClick: () => {
+              saveSafetySnapshot(`Before Cycle ${nextCycleNum}`);
+              if (!Array.isArray(state.archivedBlocks)) state.archivedBlocks = [];
+              const cycleLogs = state.logs?.[prog.id] ? JSON.parse(JSON.stringify(state.logs[prog.id])) : {};
+              const cycleWarmups = state.warmups?.[prog.id] ? JSON.parse(JSON.stringify(state.warmups[prog.id])) : {};
+              const cycleWarmupWeights = state.warmupWeights?.[prog.id] ? JSON.parse(JSON.stringify(state.warmupWeights[prog.id])) : {};
+              const cycleSubs = state.subs?.[prog.id] ? JSON.parse(JSON.stringify(state.subs[prog.id])) : {};
+              const snapshotDays = getProgramDays(prog.id).map((d, dIdx) => ({
+                day: d.day,
+                focus: d.focus,
+                exercises: getDayExercises(prog.id, dIdx).map(e => ({ name: e.name, reps: e.reps, sets: e.sets }))
+              }));
+              state.archivedBlocks.push({
+                id: 'arch_' + Date.now(),
+                programId: prog.id,
+                programName: prog.name,
+                cycleNum: nextCycleNum,
+                archivedAt: new Date().toISOString(),
+                totalWeeks: state.totalWeeks,
+                setsCompleted: totalBlockDone,
+                volume: totalBlockVol,
+                unit: state.unit,
+                days: snapshotDays,
+                logs: cycleLogs,
+                warmups: cycleWarmups,
+                warmupWeights: cycleWarmupWeights,
+                subs: cycleSubs
+              });
+              delete state.logs[prog.id];
+              delete state.warmups[prog.id];
+              if (state.warmupWeights) delete state.warmupWeights[prog.id];
+              if (state.subs) delete state.subs[prog.id];
+              state.week = 1;
+              state.dayIndex = 0;
+              overviewCycleId = 'current';
+              resetTimersForNavigation();
+              saveState();
+              updateHeaderUI();
+              renderOverviewView();
+              showToast(`Archived Cycle ${nextCycleNum}! Ready for a fresh start.`, 'success');
+            }
+          }
+        ]
+      });
+    }
+
     // Render Minimal Overview Matrix View
     function renderOverviewView() {
       const container = document.getElementById('view-overview');
       const prog = getProgram();
       const mode = state.overviewMode === 'sets' ? 'sets' : 'best';
+      const archives = (state.archivedBlocks || []).filter(b => b.programId === prog.id);
 
-      const weeks = getWeekList();
-      const weekTotals = weeks.map(w => getWeekStats(prog.id, w));
-      const totalBlockDone = weekTotals.reduce((a, b) => a + b.done, 0);
+      // Resolve selected cycle (fallback to 'current' if archive deleted or from another program)
+      const activeArchive = overviewCycleId !== 'current'
+        ? archives.find(a => a.id === overviewCycleId) || null
+        : null;
+      if (!activeArchive) overviewCycleId = 'current';
+      const isArchived = !!activeArchive;
+
+      const unitLbl = isArchived ? (activeArchive.unit || state.unit) : state.unit;
+      const daysList = isArchived ? (activeArchive.days || getProgramDays(prog.id)) : getProgramDays(prog.id);
+      const logsByWeek = isArchived ? (activeArchive.logs || {}) : (state.logs?.[prog.id] || {});
+      const wkCount = isArchived
+        ? Math.max(1, parseInt(activeArchive.totalWeeks, 10) || 1)
+        : Math.max(1, parseInt(state.totalWeeks, 10) || 8);
+      const weeks = Array.from({ length: wkCount }, (_, i) => i + 1);
+
+      const calcWeekStatsFor = (w) => {
+        if (!isArchived) return getWeekStats(prog.id, w);
+        let done = 0, total = 0, volume = 0;
+        daysList.forEach((d, dIdx) => {
+          (d.exercises || []).forEach((ex, exIdx) => {
+            const entry = logsByWeek?.[w]?.[dIdx]?.[exIdx];
+            const sets = entry?.sets || [];
+            total += Math.max(ex.sets || 0, sets.length);
+            sets.forEach(s => {
+              if (s && s.done) {
+                done++;
+                const wt = parseWeightForMath(s.weight).value;
+                const rp = parseFloat(s.reps);
+                if (wt > 0 && rp > 0) volume += wt * rp;
+              }
+            });
+          });
+        });
+        return { done, total, volume: Math.round(volume) };
+      };
+
+      const weekTotals = weeks.map(w => calcWeekStatsFor(w));
+      const totalBlockDone = isArchived && typeof activeArchive.setsCompleted === 'number'
+        ? activeArchive.setsCompleted
+        : weekTotals.reduce((a, b) => a + b.done, 0);
       const totalBlockSets = weekTotals.reduce((a, b) => a + b.total, 0);
-      const totalBlockVol = weekTotals.reduce((a, b) => a + b.volume, 0);
+      const totalBlockVol = isArchived && typeof activeArchive.volume === 'number'
+        ? activeArchive.volume
+        : weekTotals.reduce((a, b) => a + b.volume, 0);
+
+      // Compute live current cycle totals for the New Cycle modal if user launches it while viewing an archive
+      const liveWeeks = getWeekList();
+      const liveTotals = liveWeeks.map(w => getWeekStats(prog.id, w));
+      const liveBlockDone = liveTotals.reduce((a, b) => a + b.done, 0);
+      const liveBlockVol = liveTotals.reduce((a, b) => a + b.volume, 0);
 
       // Dynamic max set slots (so 4+ set lifts never get truncated in All Sets mode)
       let maxSets = 3;
-      getProgramDays(prog.id).forEach((day, dIdx) => {
-        getDayExercises(prog.id, dIdx).forEach((origEx, exIdx) => {
-          const ex = getEffectiveExercise(prog.id, state.week, dIdx, exIdx, origEx);
+      daysList.forEach((day, dIdx) => {
+        (day.exercises || []).forEach((origEx, exIdx) => {
+          const ex = isArchived ? origEx : getEffectiveExercise(prog.id, state.week, dIdx, exIdx, origEx);
           if ((ex.sets || 0) > maxSets) maxSets = ex.sets;
           weeks.forEach(w => {
-            const len = state.logs?.[prog.id]?.[w]?.[dIdx]?.[exIdx]?.sets?.length || 0;
+            const len = logsByWeek?.[w]?.[dIdx]?.[exIdx]?.sets?.length || 0;
             if (len > maxSets) maxSets = len;
           });
         });
@@ -5541,7 +5722,7 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
 
       const getPrevBestE1rm = (w, dIdx, exIdx) => {
         for (let pw = w - 1; pw >= 1; pw--) {
-          const prevEntry = state.logs?.[prog.id]?.[pw]?.[dIdx]?.[exIdx];
+          const prevEntry = logsByWeek?.[pw]?.[dIdx]?.[exIdx];
           const prevBest = ovGetBestSet(prevEntry?.sets);
           if (prevBest) {
             const val = ovCalcE1rm(prevBest.weight, prevBest.reps);
@@ -5552,8 +5733,8 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
       };
 
       let rowsHtml = '';
-      getProgramDays(prog.id).forEach((day, dIdx) => {
-        const dayKey = `${prog.id}_${dIdx}`;
+      daysList.forEach((day, dIdx) => {
+        const dayKey = `${prog.id}_${isArchived ? activeArchive.id : 'cur'}_${dIdx}`;
         const isCollapsed = overviewCollapsedDays.has(dayKey);
 
         rowsHtml += `<tr class="bg-zinc-800/70 border-y border-zinc-800">
@@ -5567,11 +5748,15 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
 
         if (isCollapsed) return;
 
-        getDayExercises(prog.id, dIdx).forEach((origEx, exIdx) => {
-          const ex = getEffectiveExercise(prog.id, state.week, dIdx, exIdx, origEx);
+        const exList = isArchived ? (day.exercises || []) : getDayExercises(prog.id, dIdx);
+        exList.forEach((origEx, exIdx) => {
+          const ex = isArchived
+            ? { ...origEx, name: (activeArchive.subs?.[1]?.[dIdx]?.[exIdx] || activeArchive.subs?.all?.[dIdx]?.[exIdx] || origEx.name) }
+            : getEffectiveExercise(prog.id, state.week, dIdx, exIdx, origEx);
+
           const weekCells = weeks.map(w => {
-            const isActive = w === state.week;
-            const entry = state.logs?.[prog.id]?.[w]?.[dIdx]?.[exIdx];
+            const isActive = !isArchived && w === state.week;
+            const entry = logsByWeek?.[w]?.[dIdx]?.[exIdx];
             const sets = entry?.sets || [];
 
             if (mode === 'best') {
@@ -5580,17 +5765,19 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
                 const curScore = ovCalcE1rm(best.weight, best.reps);
                 const prevScore = getPrevBestE1rm(w, dIdx, exIdx);
                 const isUp = prevScore !== null && curScore > prevScore + 0.5;
-                const label = ovFormatCellLabel(prog.id, w, dIdx, exIdx, best);
+                const label = ovFormatCellLabel(prog.id, w, dIdx, exIdx, best, isArchived);
                 return `<td class="px-2 py-2 text-center ${isActive ? 'bg-zinc-800/30' : ''}">
-                  <button type="button" data-ov-edit-w="${w}" data-ov-edit-d="${dIdx}" data-ov-edit-e="${exIdx}"
-                    class="ov-edit-cell px-2.5 py-1 rounded-lg text-xs font-semibold tabular-nums whitespace-nowrap transition cursor-pointer ${
-                      isUp ? 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25' : 'text-zinc-200 hover:bg-zinc-800'
+                  <button type="button" ${isArchived ? 'disabled' : `data-ov-edit-w="${w}" data-ov-edit-d="${dIdx}" data-ov-edit-e="${exIdx}"`}
+                    class="${isArchived ? 'cursor-default' : 'ov-edit-cell cursor-pointer hover:bg-zinc-800'} px-2.5 py-1 rounded-lg text-xs font-semibold tabular-nums whitespace-nowrap transition ${
+                      isUp ? (isArchived ? 'bg-emerald-500/15 text-emerald-300' : 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25') : 'text-zinc-200'
                     }">${escapeHtml(label)}</button>
                 </td>`;
               }
               return `<td class="px-2 py-2 text-center ${isActive ? 'bg-zinc-800/30' : ''}">
-                <button type="button" data-ov-edit-w="${w}" data-ov-edit-d="${dIdx}" data-ov-edit-e="${exIdx}"
-                  class="ov-edit-cell px-2.5 py-1 rounded-lg text-xs text-zinc-600 hover:bg-zinc-800 hover:text-zinc-300 transition cursor-pointer">—</button>
+                ${isArchived
+                  ? '<span class="px-2.5 py-1 text-xs text-zinc-600">—</span>'
+                  : `<button type="button" data-ov-edit-w="${w}" data-ov-edit-d="${dIdx}" data-ov-edit-e="${exIdx}"
+                      class="ov-edit-cell px-2.5 py-1 rounded-lg text-xs text-zinc-600 hover:bg-zinc-800 hover:text-zinc-300 transition cursor-pointer">—</button>`}
               </td>`;
             }
 
@@ -5603,19 +5790,21 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
                 return `<td class="px-1 py-2 text-center text-[11px] text-zinc-700 ${borderLeft} ${isActive ? 'bg-zinc-800/30' : ''}">·</td>`;
               }
               if (s && s.done) {
-                const prevS = state.logs?.[prog.id]?.[w - 1]?.[dIdx]?.[exIdx]?.sets?.[sIdx];
+                const prevS = logsByWeek?.[w - 1]?.[dIdx]?.[exIdx]?.sets?.[sIdx];
                 const isUp = prevS && prevS.done && ovCalcE1rm(s.weight, s.reps) > ovCalcE1rm(prevS.weight, prevS.reps) + 0.5 && ovCalcE1rm(prevS.weight, prevS.reps) > 0;
-                const label = ovFormatCellLabel(prog.id, w, dIdx, exIdx, s);
+                const label = ovFormatCellLabel(prog.id, w, dIdx, exIdx, s, isArchived);
                 return `<td class="px-1 py-2 text-center ${borderLeft} ${isActive ? 'bg-zinc-800/30' : ''}">
-                  <button type="button" data-ov-edit-w="${w}" data-ov-edit-d="${dIdx}" data-ov-edit-e="${exIdx}"
-                    class="ov-edit-cell px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums whitespace-nowrap transition cursor-pointer ${
-                      isUp ? 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25' : 'text-zinc-200 hover:bg-zinc-800'
+                  <button type="button" ${isArchived ? 'disabled' : `data-ov-edit-w="${w}" data-ov-edit-d="${dIdx}" data-ov-edit-e="${exIdx}"`}
+                    class="${isArchived ? 'cursor-default' : 'ov-edit-cell cursor-pointer hover:bg-zinc-800'} px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums whitespace-nowrap transition ${
+                      isUp ? (isArchived ? 'bg-emerald-500/15 text-emerald-300' : 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25') : 'text-zinc-200'
                     }">${escapeHtml(label)}</button>
                 </td>`;
               }
               return `<td class="px-1 py-2 text-center ${borderLeft} ${isActive ? 'bg-zinc-800/30' : ''}">
-                <button type="button" data-ov-edit-w="${w}" data-ov-edit-d="${dIdx}" data-ov-edit-e="${exIdx}"
-                  class="ov-edit-cell px-1.5 py-0.5 rounded-md text-[11px] text-zinc-600 hover:bg-zinc-800 hover:text-zinc-300 transition cursor-pointer">—</button>
+                ${isArchived
+                  ? '<span class="px-1.5 py-0.5 text-[11px] text-zinc-600">—</span>'
+                  : `<button type="button" data-ov-edit-w="${w}" data-ov-edit-d="${dIdx}" data-ov-edit-e="${exIdx}"
+                      class="ov-edit-cell px-1.5 py-0.5 rounded-md text-[11px] text-zinc-600 hover:bg-zinc-800 hover:text-zinc-300 transition cursor-pointer">—</button>`}
               </td>`;
             }).join('');
           }).join('');
@@ -5630,49 +5819,54 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
         });
       });
 
+      const cycleOptionsHtml = [
+        `<option value="current" ${!isArchived ? 'selected' : ''}>Current Cycle (${state.totalWeeks} wks)</option>`,
+        ...archives.slice().reverse().map(a => {
+          const dt = new Date(a.archivedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+          return `<option value="${escapeHtml(a.id)}" ${overviewCycleId === a.id ? 'selected' : ''}>Cycle ${a.cycleNum} · ${escapeHtml(dt)} (${a.totalWeeks} wks)</option>`;
+        }),
+        `<optgroup label="Actions"><option value="__new__">+ Start New Cycle…</option></optgroup>`
+      ].join('');
+
+      const titleLabel = isArchived
+        ? `Cycle ${activeArchive.cycleNum} · ${wkCount}-Week Overview`
+        : `${wkCount}-Week Overview`;
+      const subtitleLabel = isArchived
+        ? `${prog.name} · Archived ${new Date(activeArchive.archivedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} (read-only)`
+        : prog.name;
+
       container.innerHTML = `
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div class="grid grid-cols-2 gap-3">
           <div class="bg-zinc-900 rounded-2xl border border-zinc-800 p-4 shadow-sm">
-            <div class="text-xs font-semibold uppercase tracking-wide text-zinc-500">${state.totalWeeks}-Week Sets Completed</div>
+            <div class="text-xs font-semibold uppercase tracking-wide text-zinc-500">${wkCount}-Week Sets Completed</div>
             <div class="text-2xl font-bold text-zinc-100 mt-1 tabular-nums">${totalBlockDone} <span class="text-sm font-medium text-zinc-500">/ ${totalBlockSets}</span></div>
           </div>
           <div class="bg-zinc-900 rounded-2xl border border-zinc-800 p-4 shadow-sm">
-            <div class="text-xs font-semibold uppercase tracking-wide text-zinc-500">Block Volume (${escapeHtml(state.unit)})</div>
+            <div class="text-xs font-semibold uppercase tracking-wide text-zinc-500">Block Volume (${escapeHtml(unitLbl)})</div>
             <div class="text-2xl font-bold text-red-400 mt-1 tabular-nums">${formatNumber(totalBlockVol)}</div>
-          </div>
-          <div class="bg-zinc-900 rounded-2xl border border-zinc-800 p-4 shadow-sm flex items-center justify-between gap-2">
-            <div>
-              <div class="text-xs font-semibold uppercase tracking-wide text-zinc-500">Active Split</div>
-              <div class="text-base font-bold text-zinc-100 mt-1">${escapeHtml(prog.name)}</div>
-            </div>
-            <div class="flex flex-col sm:flex-row gap-1.5">
-              <button id="overviewEditProgBtn" type="button"
-                class="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-xl border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold transition cursor-pointer">
-                <i data-lucide="settings-2" class="w-3.5 h-3.5"></i> Edit
-              </button>
-              <button id="overviewAddWeekBtn" type="button"
-                class="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-semibold transition cursor-pointer">
-                <i data-lucide="plus" class="w-3.5 h-3.5"></i> Week
-              </button>
-              <button id="resetBlockBtn" type="button" title="Archive current progress and clear template for a fresh cycle"
-                class="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-xl border border-zinc-700 hover:bg-red-500/15 hover:text-red-300 hover:border-red-500/40 text-xs font-semibold text-zinc-300 transition cursor-pointer">
-                <i data-lucide="archive" class="w-3.5 h-3.5"></i> New Cycle
-              </button>
-            </div>
           </div>
         </div>
 
         <div class="bg-zinc-900 rounded-2xl border border-zinc-800 shadow-sm overflow-hidden">
           <div class="px-4 py-3.5 border-b border-zinc-800 flex items-center justify-between gap-3 flex-wrap">
             <div>
-              <h2 class="text-sm sm:text-base font-bold text-zinc-100">${state.totalWeeks}-Week Overview</h2>
-              <p class="text-xs text-zinc-500">${escapeHtml(prog.name)}</p>
+              <h2 class="text-sm sm:text-base font-bold text-zinc-100">${escapeHtml(titleLabel)}</h2>
+              <p class="text-xs text-zinc-500">${escapeHtml(subtitleLabel)}</p>
             </div>
-            <div class="inline-flex bg-zinc-950 border border-zinc-800 rounded-xl p-0.5 gap-0.5">
-              <button type="button" data-ov-mode="best"
-                class="px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${mode === 'best' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}">Top Set</button>
-              <button type="button" data-ov-mode="sets"
-                class="px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${mode === 'sets' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}">All Sets</button>
+            <div class="flex items-center flex-wrap gap-2">
+              <div class="relative">
+                <select id="overviewCycleSelect" aria-label="Select cycle"
+                  class="appearance-none bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 rounded-xl pl-3 pr-7 py-1.5 text-xs font-semibold text-zinc-100 transition cursor-pointer">
+                  ${cycleOptionsHtml}
+                </select>
+                <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-zinc-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+              </div>
+              <div class="inline-flex bg-zinc-950 border border-zinc-800 rounded-xl p-0.5 gap-0.5">
+                <button type="button" data-ov-mode="best"
+                  class="px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${mode === 'best' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}">Top Set</button>
+                <button type="button" data-ov-mode="sets"
+                  class="px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${mode === 'sets' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}">All Sets</button>
+              </div>
             </div>
           </div>
           <div class="overflow-x-auto">
@@ -5680,14 +5874,14 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
               <thead>
                 <tr class="bg-zinc-900 text-zinc-500 text-[11px] uppercase tracking-wider border-b border-zinc-800">
                   <th class="sticky left-0 z-10 bg-zinc-900 px-4 py-2.5 font-semibold">Exercise</th>
-                  ${weeks.map(w => `<th colspan="${colSpan}" class="px-2 py-2.5 text-center font-semibold whitespace-nowrap ${w === state.week ? 'text-zinc-100 border-b-2 border-red-500' : ''}">W${w}</th>`).join('')}
+                  ${weeks.map(w => `<th colspan="${colSpan}" class="px-2 py-2.5 text-center font-semibold whitespace-nowrap ${!isArchived && w === state.week ? 'text-zinc-100 border-b-2 border-red-500' : ''}">W${w}</th>`).join('')}
                 </tr>
               </thead>
               <tbody>${rowsHtml}</tbody>
               <tfoot>
                 <tr class="border-t border-zinc-800 text-xs font-semibold tabular-nums">
                   <td class="sticky left-0 z-10 bg-zinc-900 px-4 py-3 text-[11px] uppercase tracking-wider text-zinc-500">Volume</td>
-                  ${weeks.map((w, i) => `<td colspan="${colSpan}" class="px-2 py-3 text-center ${w === state.week ? 'bg-zinc-800/30 text-zinc-200' : 'text-zinc-400'}">${weekTotals[i].volume > 0 ? formatNumber(weekTotals[i].volume) : '—'}</td>`).join('')}
+                  ${weeks.map((w, i) => `<td colspan="${colSpan}" class="px-2 py-3 text-center ${!isArchived && w === state.week ? 'bg-zinc-800/30 text-zinc-200' : 'text-zinc-400'}">${weekTotals[i].volume > 0 ? formatNumber(weekTotals[i].volume) : '—'}</td>`).join('')}
                 </tr>
               </tfoot>
             </table>
@@ -5695,11 +5889,10 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
         </div>
 
         <p class="text-[11px] text-zinc-500 text-center">
-          <span class="inline-block w-2 h-2 rounded-sm bg-emerald-500/20 border border-emerald-500/40 align-middle mr-1"></span>progressed vs. last week · Tap a number to edit · Tap a lift for e1RM
+          <span class="inline-block w-2 h-2 rounded-sm bg-emerald-500/20 border border-emerald-500/40 align-middle mr-1"></span>progressed vs. last week${isArchived ? ' · Read-only archive' : ' · Tap a number to edit'} · Tap a lift for e1RM
         </p>
 
         ${(() => {
-          const archives = (state.archivedBlocks || []).filter(b => b.programId === prog.id);
           if (!archives.length) return '';
           return `
             <div class="bg-zinc-900 rounded-2xl border border-zinc-800 shadow-sm overflow-hidden">
@@ -5713,7 +5906,8 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
               <div class="divide-y divide-zinc-800">
                 ${archives.slice().reverse().map(arch => {
                   const dt = new Date(arch.archivedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-                  return `<div class="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                  const selected = overviewCycleId === arch.id;
+                  return `<div class="px-4 py-3 flex flex-wrap items-center justify-between gap-3 ${selected ? 'bg-zinc-800/35' : ''}">
                     <div class="min-w-0">
                       <div class="flex items-center gap-2 flex-wrap">
                         <span class="text-sm font-bold text-zinc-100">Cycle ${arch.cycleNum}</span>
@@ -5726,8 +5920,8 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
                     </div>
                     <div class="flex items-center gap-1.5 shrink-0">
                       <button type="button" data-view-archive="${escapeHtml(arch.id)}"
-                        class="px-3 py-1.5 rounded-xl border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold transition cursor-pointer">
-                        View
+                        class="px-3 py-1.5 rounded-xl border ${selected ? 'border-red-500/40 bg-red-500/15 text-red-300' : 'border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-200'} text-xs font-semibold transition cursor-pointer">
+                        ${selected ? 'Viewing' : 'View'}
                       </button>
                       <button type="button" data-del-archive="${escapeHtml(arch.id)}" aria-label="Delete Cycle ${arch.cycleNum}"
                         class="p-1.5 rounded-xl border border-zinc-700 bg-zinc-800 hover:bg-red-500/15 hover:text-red-300 hover:border-red-500/40 text-zinc-400 transition cursor-pointer">
@@ -5741,6 +5935,19 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
           `;
         })()}
       `;
+
+      const cycleSel = document.getElementById('overviewCycleSelect');
+      if (cycleSel) {
+        cycleSel.addEventListener('change', () => {
+          if (cycleSel.value === '__new__') {
+            cycleSel.value = overviewCycleId;
+            openNewCycleModal(prog, liveBlockDone, liveBlockVol);
+            return;
+          }
+          overviewCycleId = cycleSel.value;
+          renderOverviewView();
+        });
+      }
 
       container.querySelectorAll('[data-ov-mode]').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -5772,159 +5979,35 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
         btn.addEventListener('click', () => {
           const d = parseInt(btn.dataset.ovPeekD, 10);
           const e = parseInt(btn.dataset.ovPeekE, 10);
-          openOverviewPeekModal(prog.id, d, e);
-        });
-      });
-
-      const ovEditBtn = document.getElementById('overviewEditProgBtn');
-      if (ovEditBtn) ovEditBtn.addEventListener('click', () => openEditProgramModal(prog.id));
-      const ovAddBtn = document.getElementById('overviewAddWeekBtn');
-      if (ovAddBtn) ovAddBtn.addEventListener('click', () => addNewWeek(false));
-
-      document.getElementById('resetBlockBtn').addEventListener('click', () => {
-        const existingArchives = (state.archivedBlocks || []).filter(b => b.programId === prog.id);
-        const nextCycleNum = existingArchives.length + 1;
-        openModal({
-          title: `Start New Cycle — ${prog.name}`,
-          bodyHtml: `
-            <p class="text-sm text-zinc-300">Archive your current <strong>${state.totalWeeks}-week</strong> block as <strong>Cycle ${nextCycleNum}</strong> and clear the template so you can start fresh later.</p>
-            <p class="text-xs text-zinc-400">Your archived cycle stays viewable below and remains included in your <strong>Progress</strong> strength charts.</p>
-          `,
-          actions: [
-            { label: 'Cancel', className: 'px-3.5 py-2 rounded-xl border border-zinc-700 text-zinc-200 text-xs sm:text-sm font-semibold hover:bg-zinc-800/70 cursor-pointer' },
-            {
-              label: 'Clear Only',
-              className: 'px-3.5 py-2 rounded-xl border border-red-500/40 bg-red-500/10 text-red-300 hover:bg-red-500/20 text-xs sm:text-sm font-semibold cursor-pointer',
-              onClick: () => {
-                saveSafetySnapshot(`Before clearing ${prog.name}`);
-                if (!Array.isArray(state.archivedBlocks)) state.archivedBlocks = [];
-                delete state.logs[prog.id];
-                delete state.warmups[prog.id];
-                if (state.warmupWeights) delete state.warmupWeights[prog.id];
-                if (state.subs) delete state.subs[prog.id];
-                state.week = 1;
-                state.dayIndex = 0;
-                resetTimersForNavigation();
-                saveState();
-                renderOverviewView();
-                showToast(`${prog.name} cleared.`, 'info');
-              }
-            },
-            {
-              label: `Archive & Start Fresh`,
-              className: 'px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-bold cursor-pointer',
-              onClick: () => {
-                saveSafetySnapshot(`Before Cycle ${nextCycleNum}`);
-                if (!Array.isArray(state.archivedBlocks)) state.archivedBlocks = [];
-                const cycleLogs = state.logs?.[prog.id] ? JSON.parse(JSON.stringify(state.logs[prog.id])) : {};
-                const cycleWarmups = state.warmups?.[prog.id] ? JSON.parse(JSON.stringify(state.warmups[prog.id])) : {};
-                const cycleWarmupWeights = state.warmupWeights?.[prog.id] ? JSON.parse(JSON.stringify(state.warmupWeights[prog.id])) : {};
-                const cycleSubs = state.subs?.[prog.id] ? JSON.parse(JSON.stringify(state.subs[prog.id])) : {};
-                const snapshotDays = getProgramDays(prog.id).map((d, dIdx) => ({
-                  day: d.day,
-                  focus: d.focus,
-                  exercises: getDayExercises(prog.id, dIdx).map(e => ({ name: e.name, reps: e.reps, sets: e.sets }))
-                }));
-                state.archivedBlocks.push({
-                  id: 'arch_' + Date.now(),
-                  programId: prog.id,
-                  programName: prog.name,
-                  cycleNum: nextCycleNum,
-                  archivedAt: new Date().toISOString(),
-                  totalWeeks: state.totalWeeks,
-                  setsCompleted: totalBlockDone,
-                  volume: totalBlockVol,
-                  unit: state.unit,
-                  days: snapshotDays,
-                  logs: cycleLogs,
-                  warmups: cycleWarmups,
-                  warmupWeights: cycleWarmupWeights,
-                  subs: cycleSubs
-                });
-                delete state.logs[prog.id];
-                delete state.warmups[prog.id];
-                if (state.warmupWeights) delete state.warmupWeights[prog.id];
-                if (state.subs) delete state.subs[prog.id];
-                state.week = 1;
-                state.dayIndex = 0;
-                resetTimersForNavigation();
-                saveState();
-                renderOverviewView();
-                showToast(`Cycle ${nextCycleNum} archived — template ready for a fresh start!`, 'success');
-              }
-            }
-          ]
+          openOverviewPeekModal(prog.id, d, e, activeArchive);
         });
       });
 
       container.querySelectorAll('[data-view-archive]').forEach(btn => {
         btn.addEventListener('click', () => {
-          const arch = (state.archivedBlocks || []).find(b => b.id === btn.dataset.viewArchive);
-          if (!arch) return;
-          const dt = new Date(arch.archivedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-          const exMap = {};
-          const archDays = arch.days || getProgramDays(arch.programId);
-          Object.keys(arch.logs || {}).sort((a, b) => Number(a) - Number(b)).forEach(wk => {
-            Object.keys(arch.logs[wk] || {}).sort((a, b) => Number(a) - Number(b)).forEach(dIdx => {
-              const dayObj = archDays[dIdx];
-              const dayExs = arch.logs[wk][dIdx] || [];
-              dayExs.forEach((entry, exIdx) => {
-                if (!entry || !Array.isArray(entry.sets)) return;
-                const doneSets = entry.sets.filter(s => s && s.done);
-                if (!doneSets.length) return;
-                const baseName = dayObj?.exercises?.[exIdx]?.name || `Exercise ${exIdx + 1}`;
-                const subName = arch.subs?.[wk]?.[dIdx]?.[exIdx] || arch.subs?.all?.[dIdx]?.[exIdx];
-                const name = subName || baseName;
-                if (!exMap[name]) exMap[name] = [];
-                const bandLbl = formatBandList(normalizeBandList(entry.bands || entry.band));
-                const setsTxt = bandLbl
-                  ? `${bandLbl} · ${doneSets.map(s => s.reps || '—').join(', ')}`
-                  : formatSetSummary(doneSets);
-                exMap[name].push(`Wk ${wk}: ${setsTxt}`);
-              });
-            });
-          });
-          const exRows = Object.keys(exMap).length
-            ? Object.keys(exMap).map(name => `
-                <div class="rounded-xl bg-zinc-800/70 border border-zinc-700 px-3 py-2">
-                  <div class="text-xs font-bold text-zinc-100">${escapeHtml(name)}</div>
-                  <div class="text-[11px] text-zinc-400 mt-0.5 leading-relaxed">${exMap[name].map(escapeHtml).join(' · ')}</div>
-                </div>`).join('')
-            : `<p class="text-xs text-zinc-400 text-center py-4">No completed sets were logged in this cycle.</p>`;
-
-          openModal({
-            title: `${arch.programName} — Cycle ${arch.cycleNum}`,
-            bodyHtml: `
-              <div class="space-y-3">
-                <div class="flex items-center justify-between text-xs text-zinc-400">
-                  <span>Saved ${escapeHtml(dt)} · ${arch.totalWeeks} Weeks</span>
-                  <span class="font-semibold text-zinc-200">${arch.setsCompleted} sets · ${formatNumber(arch.volume)} ${escapeHtml(arch.unit || state.unit)}</span>
-                </div>
-                <div class="space-y-2 max-h-72 overflow-y-auto pr-0.5">${exRows}</div>
-              </div>
-            `,
-            actions: [
-              { label: 'Close', className: 'px-4 py-2 rounded-xl border border-zinc-700 text-zinc-200 text-xs sm:text-sm font-semibold hover:bg-zinc-800 cursor-pointer' }
-            ]
-          });
+          overviewCycleId = btn.dataset.viewArchive;
+          renderOverviewView();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
         });
       });
 
       container.querySelectorAll('[data-del-archive]').forEach(btn => {
         btn.addEventListener('click', () => {
           const archId = btn.dataset.delArchive;
-          const arch = (state.archivedBlocks || []).find(b => b.id === archId);
+          const arch = (state.archivedBlocks || []).find(a => a.id === archId);
           if (!arch) return;
           openModal({
             title: `Delete Cycle ${arch.cycleNum}?`,
-            bodyHtml: `<p class="text-sm text-zinc-300">Permanently remove the archived snapshot for <strong>${escapeHtml(arch.programName)} · Cycle ${arch.cycleNum}</strong>?</p>`,
+            bodyHtml: `<p class="text-sm text-zinc-300">Remove the archived snapshot for <strong>${escapeHtml(arch.programName)} — Cycle ${arch.cycleNum}</strong>?</p>`,
             actions: [
-              { label: 'Cancel', className: 'px-4 py-2 rounded-xl border border-zinc-700 text-zinc-200 text-sm font-semibold hover:bg-zinc-800 cursor-pointer' },
+              { label: 'Cancel', className: 'px-3.5 py-2 rounded-xl border border-zinc-700 text-zinc-200 text-xs sm:text-sm font-semibold hover:bg-zinc-800 cursor-pointer' },
               {
                 label: 'Delete',
-                className: 'px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-bold cursor-pointer',
+                className: 'px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-bold cursor-pointer',
                 onClick: () => {
-                  state.archivedBlocks = (state.archivedBlocks || []).filter(b => b.id !== archId);
+                  saveSafetySnapshot(`Before deleting Cycle ${arch.cycleNum}`);
+                  state.archivedBlocks = (state.archivedBlocks || []).filter(a => a.id !== archId);
+                  if (overviewCycleId === archId) overviewCycleId = 'current';
                   saveState();
                   renderOverviewView();
                   showToast(`Deleted Cycle ${arch.cycleNum}.`, 'info');
@@ -5934,82 +6017,9 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
           });
         });
       });
+
       lucide.createIcons();
     }
-
-    // Gather exercise data points from both live logs and saved history
-    function getAllExerciseRecords() {
-      const records = {}; // exerciseName -> [{ label, maxWeight, e1rm, volume }]
-      const prog = getProgram();
-
-      // Include archived cycles first so long-term progression never resets
-      const archives = (state.archivedBlocks || []).filter(b => b.programId === prog.id);
-      archives.forEach(arch => {
-        const archDays = arch.days || getProgramDays(prog.id);
-        Object.keys(arch.logs || {}).sort((a, b) => Number(a) - Number(b)).forEach(wStr => {
-          const w = Number(wStr);
-          archDays.forEach((day, dIdx) => {
-            (day.exercises || []).forEach((origEx, exIdx) => {
-              const subName = arch.subs?.[w]?.[dIdx]?.[exIdx] || arch.subs?.all?.[dIdx]?.[exIdx];
-              const name = subName || origEx.name;
-              const entry = arch.logs?.[w]?.[dIdx]?.[exIdx];
-              if (!entry || !Array.isArray(entry.sets)) return;
-              const doneSets = entry.sets.filter(s => s && s.done && parseWeightForMath(s.weight).value > 0 && parseFloat(s.reps) > 0);
-              if (doneSets.length === 0) return;
-              let maxW = 0, best1RM = 0, vol = 0;
-              doneSets.forEach(s => {
-                const wt = parseWeightForMath(s.weight).value;
-                const rp = parseFloat(s.reps);
-                if (wt > maxW) maxW = wt;
-                const est = wt * (1 + rp / 30);
-                if (est > best1RM) best1RM = est;
-                vol += wt * rp;
-              });
-              if (!records[name]) records[name] = [];
-              records[name].push({
-                label: `C${arch.cycleNum} Wk ${w} · ${day.day.slice(0, 3)}`,
-                maxWeight: Math.round(maxW * 10) / 10,
-                e1rm: Math.round(best1RM * 10) / 10,
-                volume: Math.round(vol)
-              });
-            });
-          });
-        });
-      });
-
-      getWeekList().forEach(w => {
-        getProgramDays(prog.id).forEach((day, dIdx) => {
-          getDayExercises(prog.id, dIdx).forEach((origEx, exIdx) => {
-            const ex = getEffectiveExercise(prog.id, w, dIdx, exIdx, origEx);
-            const entry = state.logs?.[prog.id]?.[w]?.[dIdx]?.[exIdx];
-            if (!entry) return;
-            const doneSets = entry.sets.filter(s => s.done && parseWeightForMath(s.weight).value > 0 && parseFloat(s.reps) > 0);
-            if (doneSets.length === 0) return;
-            let maxW = 0, best1RM = 0, vol = 0;
-            doneSets.forEach(s => {
-              const wt = parseWeightForMath(s.weight).value;
-              const rp = parseFloat(s.reps);
-              if (wt > maxW) maxW = wt;
-              const est = wt * (1 + rp / 30);
-              if (est > best1RM) best1RM = est;
-              vol += wt * rp;
-            });
-            if (!records[ex.name]) records[ex.name] = [];
-            records[ex.name].push({
-              label: `Wk ${w} · ${day.day.slice(0, 3)}`,
-              maxWeight: Math.round(maxW * 10) / 10,
-              e1rm: Math.round(best1RM * 10) / 10,
-              volume: Math.round(vol)
-            });
-          });
-        });
-      });
-      return records;
-    }
-
-    // Render Progress View
-    let progressCalYear = new Date().getFullYear();
-    let progressCalMonth = new Date().getMonth();
 
     function getLocalDateKey(isoStr) {
       const d = new Date(isoStr);
@@ -6585,6 +6595,7 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
       ];
 
       const FEATURES_LIST = [
+        { id: 'overview_cycle_dropdown', icon: 'history', title: 'Cycle Switcher in Overview', desc: 'Switch between your Current Cycle and any archived cycle directly from the Overview dropdown to compare past blocks (read-only), or start a new cycle.' },
         { id: 'data_safety_guard', icon: 'shield-check', title: 'Data Safety & Recovery', desc: 'Persistent browser storage, automatic IndexedDB mirroring, last 5 rolling recovery snapshots (History → Snapshots), write-failure alerts, and a gentle backup reminder.' },
         { id: 'progress_calendar', icon: 'calendar', title: 'Workout Tracking Calendar', desc: 'Monthly calendar on the Progress page highlighting every saved session date. Tap a highlighted day to view its summary.' },
         { id: 'overview_minimal_matrix', icon: 'layout-grid', title: 'Minimal Overview Matrix', desc: 'Toggle Top Set or All Sets (4+ sets supported), collapse days, tap any number to quick-edit in place, or tap a lift for its e1RM sparkline.' },
@@ -7075,7 +7086,7 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
             state.programSelected = s.programSelected !== undefined ? !!s.programSelected : true;
             if (Array.isArray(s.gymEquipment)) state.gymEquipment = s.gymEquipment;
             else if (s.gymEquipment === null) state.gymEquipment = null;
-            if (s.totalWeeks) state.totalWeeks = Math.max(8, parseInt(s.totalWeeks, 10) || 8);
+            if (s.totalWeeks) state.totalWeeks = Math.max(1, parseInt(s.totalWeeks, 10) || 8);
             if (s.programId && getAllPrograms().some(p => p.id === s.programId)) state.programId = s.programId;
             saveState();
             applyThemeAndAccent();
