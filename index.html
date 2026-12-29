@@ -353,17 +353,60 @@
       return Math.round(n / 5) * 5;
     }
 
+    const WARMUP_SESSION_KEY = 'gethuge_warmup_session_v1';
+    const warmupSessionMem = {};
+
+    function readWarmupSessionMap() {
+      try {
+        const raw = sessionStorage.getItem(WARMUP_SESSION_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') return parsed;
+        }
+      } catch (e) {}
+      return { ...warmupSessionMem };
+    }
+
+    function writeWarmupSessionMap(map) {
+      Object.keys(warmupSessionMem).forEach(k => delete warmupSessionMem[k]);
+      Object.assign(warmupSessionMem, map);
+      try { sessionStorage.setItem(WARMUP_SESSION_KEY, JSON.stringify(map)); } catch (e) {}
+    }
+
+    function setWarmupSessionWeight(programId, week, dayIndex, val) {
+      const key = `${programId}_${week}_${dayIndex}`;
+      const map = readWarmupSessionMap();
+      if (val === '' || val === null || val === undefined) delete map[key];
+      else map[key] = String(val);
+      writeWarmupSessionMap(map);
+    }
+
+    function clearWarmupSessionWeight(programId, week, dayIndex) {
+      setWarmupSessionWeight(programId, week, dayIndex, '');
+    }
+
     function getWarmupBaseWeight(programId, week, dayIndex) {
-      const saved = state.warmupWeights?.[programId]?.[week]?.[dayIndex];
-      if (saved === '0') return '';
-      if (saved !== undefined && saved !== '') return saved;
-      const firstSet = state.logs?.[programId]?.[week]?.[dayIndex]?.[0]?.sets?.[0]?.weight;
-      if (firstSet !== undefined && firstSet !== '') return firstSet;
-      if (week > 1) {
-        const prevSet = state.logs?.[programId]?.[week - 1]?.[dayIndex]?.[0]?.sets?.[0]?.weight;
-        if (prevSet !== undefined && prevSet !== '') return prevSet;
-      }
+      const key = `${programId}_${week}_${dayIndex}`;
+      const map = readWarmupSessionMap();
+      if (map[key] !== undefined && map[key] !== '' && map[key] !== '0') return map[key];
       return '';
+    }
+
+    function formatInlinePlateChipsHtml(weightVal, unit = state.unit) {
+      const val = parseFloat(weightVal);
+      const res = computePlateStackUp(val, unit);
+      if (!res) return '';
+      if (res.belowBar) {
+        return `<span class="text-[10px] font-semibold text-amber-300 whitespace-nowrap">Under ${res.bar} ${res.unit} bar</span>`;
+      }
+      if (res.chosen.length === 0) {
+        return `<span class="text-[10px] font-semibold text-zinc-400 whitespace-nowrap">Empty ${res.bar} ${res.unit} bar</span>`;
+      }
+      const chips = res.chosen.map(c =>
+        `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold tabular-nums leading-none ${LIVE_PLATE_COLORS[c.plate] || 'bg-zinc-700 text-white'}">${c.count}×${c.plate}</span>`
+      ).join('');
+      const rem = res.rem > 0 ? `<span class="text-[10px] font-semibold text-amber-300">+${res.rem}</span>` : '';
+      return `<span class="inline-flex items-center gap-1 flex-wrap"><span class="text-[10px] font-semibold uppercase tracking-wide text-zinc-500">Side:</span>${chips}${rem}</span>`;
     }
 
     const STORAGE_KEY = 'trainwise_tracker_v1';
@@ -1382,22 +1425,73 @@
         ]
       });
 
-      document.getElementById('exMenuAddSet').addEventListener('click', () => {
-        const sets = dayLogRef[exIdx].sets;
-        const prev = sets[sets.length - 1];
-        sets.push({ weight: prev ? prev.weight : '', reps: '', done: false });
-        saveState();
-        renderWorkoutView();
-        openExerciseMenuModal(programId, week, dayIndex, exIdx, activeExercises);
-      });
-      document.getElementById('exMenuRemoveSet').addEventListener('click', () => {
-        const sets = dayLogRef[exIdx].sets;
-        if (sets.length <= 1) return;
-        sets.pop();
-        saveState();
-        renderWorkoutView();
-        openExerciseMenuModal(programId, week, dayIndex, exIdx, activeExercises);
-      });
+      function applySetCountChange(delta) {
+        const entry = dayLogRef[exIdx];
+        if (!entry || !Array.isArray(entry.sets)) return;
+        if (delta < 0 && entry.sets.length <= 1) return;
+        const nextCount = entry.sets.length + delta;
+        const actionLabel = delta > 0 ? 'Add Set' : 'Remove Set';
+        openModal({
+          title: `${actionLabel} — ${eff.name}`,
+          bodyHtml: `<p class="text-sm text-zinc-300">Change from <strong>${entry.sets.length}</strong> to <strong>${nextCount}</strong> set${nextCount === 1 ? '' : 's'} for <strong>${escapeHtml(eff.name)}</strong>. Apply just for Week ${week}, or save for future workouts?</p>`,
+          actions: [
+            { label: 'Cancel', className: 'px-3.5 py-2 rounded-xl border border-zinc-700 text-zinc-200 text-xs sm:text-sm font-semibold hover:bg-zinc-800 cursor-pointer' },
+            {
+              label: 'This Week Only',
+              className: 'px-3.5 py-2 rounded-xl border border-zinc-600 bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs sm:text-sm font-semibold cursor-pointer',
+              onClick: () => {
+                if (delta > 0) {
+                  const prev = entry.sets[entry.sets.length - 1];
+                  entry.sets.push({ weight: prev ? prev.weight : '', reps: '', done: false });
+                } else {
+                  entry.sets.pop();
+                }
+                if (!state.weekOrders) state.weekOrders = {};
+                if (!state.weekOrders[programId]) state.weekOrders[programId] = {};
+                if (!state.weekOrders[programId][week]) state.weekOrders[programId][week] = {};
+                if (!Array.isArray(state.weekOrders[programId][week][dayIndex])) {
+                  state.weekOrders[programId][week][dayIndex] = activeExercises.map(e => ({ ...e }));
+                }
+                const targetEx = state.weekOrders[programId][week][dayIndex][exIdx];
+                if (targetEx) {
+                  targetEx.sets = nextCount;
+                  targetEx.prescription = `${nextCount}x${targetEx.reps}`;
+                }
+                saveState();
+                renderWorkoutView();
+                showToast(`Updated to ${nextCount} set${nextCount === 1 ? '' : 's'} for Week ${week}.`, 'info');
+              }
+            },
+            {
+              label: 'Save for Future',
+              className: 'px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-bold cursor-pointer',
+              onClick: () => {
+                if (delta > 0) {
+                  const prev = entry.sets[entry.sets.length - 1];
+                  entry.sets.push({ weight: prev ? prev.weight : '', reps: '', done: false });
+                } else {
+                  entry.sets.pop();
+                }
+                const customList = ensureCustomDayCopy(programId, dayIndex);
+                if (customList[exIdx]) {
+                  customList[exIdx].sets = nextCount;
+                  customList[exIdx].prescription = `${nextCount}x${customList[exIdx].reps}`;
+                }
+                const wo = state.weekOrders?.[programId]?.[week]?.[dayIndex];
+                if (Array.isArray(wo) && wo[exIdx]) {
+                  wo[exIdx].sets = nextCount;
+                  wo[exIdx].prescription = `${nextCount}x${wo[exIdx].reps}`;
+                }
+                saveState();
+                renderWorkoutView();
+                showToast(`Saved ${nextCount} set${nextCount === 1 ? '' : 's'} for future workouts!`, 'success');
+              }
+            }
+          ]
+        });
+      }
+      document.getElementById('exMenuAddSet').addEventListener('click', () => applySetCountChange(1));
+      document.getElementById('exMenuRemoveSet').addEventListener('click', () => applySetCountChange(-1));
       document.getElementById('exMenuSwap').addEventListener('click', () => openSwapModal(programId, week, dayIndex, exIdx, origEx));
       document.getElementById('exMenuBand').addEventListener('click', () => openBandModal(programId, week, dayIndex, exIdx, eff.name));
       document.getElementById('exMenuEdit').addEventListener('click', () => openEditExerciseModal(programId, dayIndex, exIdx));
@@ -3150,7 +3244,7 @@
 
     function ensureDayLog(programId, week, dayIndex) {
       const prog = getProgram(programId);
-      const dayExs = getDayExercises(programId, dayIndex);
+      const dayExs = getDayExercises(programId, dayIndex, week);
       if (!state.logs[programId]) state.logs[programId] = {};
       if (!state.logs[programId][week]) state.logs[programId][week] = {};
       if (!state.logs[programId][week][dayIndex]) {
@@ -3565,35 +3659,109 @@
     }
 
     function getPrevWeekInfo(programId, week, dayIndex, exIdx) {
+      const curDayExs = getDayExercises(programId, dayIndex, week);
+      const curOrig = curDayExs[exIdx];
+      if (!curOrig) return null;
+      const curEff = getEffectiveExercise(programId, week, dayIndex, exIdx, curOrig);
+      const targetKey = exerciseDedupeKey(curEff.name);
+
+      const matchesTarget = (name) => {
+        if (!name || !targetKey) return false;
+        return exerciseDedupeKey(name) === targetKey;
+      };
+
+      // 1. Same program, same day, previous weeks (descending), matched by exercise name
       if (week > 1) {
-        const entry = state.logs?.[programId]?.[week - 1]?.[dayIndex]?.[exIdx];
-        if (!entry) return null;
-        const doneSets = (entry.sets || []).filter(s => s.done && (s.weight !== '' || s.reps !== ''));
-        if (doneSets.length === 0) return null;
-        const bandObj = getEffectiveBandForEntry(programId, week - 1, dayIndex, exIdx);
-        return {
-          sets: doneSets,
-          label: `Wk ${week - 1}`,
-          bandLabel: bandObj && bandObj.bands.length ? formatBandList(bandObj.bands) : ''
-        };
+        for (let pw = week - 1; pw >= 1; pw--) {
+          const pExs = getDayExercises(programId, dayIndex, pw);
+          for (let pi = 0; pi < pExs.length; pi++) {
+            const pEff = getEffectiveExercise(programId, pw, dayIndex, pi, pExs[pi]);
+            if (!matchesTarget(pEff.name)) continue;
+            const entry = state.logs?.[programId]?.[pw]?.[dayIndex]?.[pi];
+            if (!entry || !Array.isArray(entry.sets)) continue;
+            const doneSets = entry.sets.filter(s => s && s.done && (s.weight !== '' || s.reps !== ''));
+            if (doneSets.length === 0) continue;
+            const bandObj = getEffectiveBandForEntry(programId, pw, dayIndex, pi);
+            return {
+              sets: doneSets,
+              label: `Wk ${pw}`,
+              bandLabel: bandObj && bandObj.bands.length ? formatBandList(bandObj.bands) : ''
+            };
+          }
+        }
       }
-      // On Week 1, peek at the most recent archived cycle for this split
-      const archives = (state.archivedBlocks || []).filter(b => b.programId === programId);
-      if (!archives.length) return null;
-      const latest = archives[archives.length - 1];
-      const weeksDesc = Object.keys(latest.logs || {}).map(Number).filter(n => !isNaN(n)).sort((a, b) => b - a);
-      for (const w of weeksDesc) {
-        const entry = latest.logs?.[w]?.[dayIndex]?.[exIdx];
-        if (!entry || !Array.isArray(entry.sets)) continue;
-        const doneSets = entry.sets.filter(s => s && s.done && (s.weight !== '' || s.reps !== ''));
-        if (doneSets.length === 0) continue;
-        const bList = normalizeBandList(entry.bands || entry.band);
-        return {
-          sets: doneSets,
-          label: `C${latest.cycleNum} Wk ${w}`,
-          bandLabel: bList.length ? formatBandList(bList) : ''
-        };
+
+      // 2. Same program, any other day/week (most recent week first), matched by exercise name
+      const progLogs = state.logs?.[programId] || {};
+      const allProgWeeksDesc = Object.keys(progLogs).map(Number).filter(n => !isNaN(n) && n <= week).sort((a, b) => b - a);
+      for (const pw of allProgWeeksDesc) {
+        const dayKeys = Object.keys(progLogs[pw] || {}).map(Number).filter(n => !isNaN(n));
+        for (const pd of dayKeys) {
+          if (pw === week && pd === dayIndex) continue;
+          const pExs = getDayExercises(programId, pd, pw);
+          for (let pi = 0; pi < pExs.length; pi++) {
+            const pEff = getEffectiveExercise(programId, pw, pd, pi, pExs[pi]);
+            if (!matchesTarget(pEff.name)) continue;
+            const entry = progLogs[pw]?.[pd]?.[pi];
+            if (!entry || !Array.isArray(entry.sets)) continue;
+            const doneSets = entry.sets.filter(s => s && s.done && (s.weight !== '' || s.reps !== ''));
+            if (doneSets.length === 0) continue;
+            const bandObj = getEffectiveBandForEntry(programId, pw, pd, pi);
+            return {
+              sets: doneSets,
+              label: `Wk ${pw}`,
+              bandLabel: bandObj && bandObj.bands.length ? formatBandList(bandObj.bands) : ''
+            };
+          }
+        }
       }
+
+      // 3. History across ALL programs (newest saved session first), matched by exercise name
+      if (Array.isArray(state.history) && state.history.length > 0) {
+        for (const h of state.history) {
+          if (!h || !Array.isArray(h.exercises)) continue;
+          if (h.programId === programId && Number(h.week) === Number(week) && Number(h.dayIndex) === Number(dayIndex)) continue;
+          for (const hex of h.exercises) {
+            if (!hex || !matchesTarget(hex.name)) continue;
+            const doneSets = (hex.sets || []).filter(s => s && (s.weight !== '' || s.reps !== ''));
+            if (doneSets.length === 0) continue;
+            const lbl = h.programId === programId ? `Wk ${h.week || '?'}` : `${h.programName || 'Previous'}`;
+            return {
+              sets: doneSets.map(s => ({ weight: s.weight ?? '', reps: s.reps ?? '', done: true, band: s.band || '' })),
+              label: lbl,
+              bandLabel: hex.band || ''
+            };
+          }
+        }
+      }
+
+      // 4. Archived cycles across ALL programs (newest archive first), matched by exercise name
+      const archives = (state.archivedBlocks || []).slice().reverse();
+      for (const arch of archives) {
+        const archDays = arch.days || getProgramDays(arch.programId);
+        const weeksDesc = Object.keys(arch.logs || {}).map(Number).filter(n => !isNaN(n)).sort((a, b) => b - a);
+        for (const w of weeksDesc) {
+          for (let dIdx = 0; dIdx < archDays.length; dIdx++) {
+            const dExs = archDays[dIdx]?.exercises || [];
+            for (let pi = 0; pi < dExs.length; pi++) {
+              const subName = arch.subs?.[w]?.[dIdx]?.[pi] || arch.subs?.all?.[dIdx]?.[pi];
+              const name = subName || dExs[pi]?.name;
+              if (!matchesTarget(name)) continue;
+              const entry = arch.logs?.[w]?.[dIdx]?.[pi];
+              if (!entry || !Array.isArray(entry.sets)) continue;
+              const doneSets = entry.sets.filter(s => s && s.done && (s.weight !== '' || s.reps !== ''));
+              if (doneSets.length === 0) continue;
+              const bList = normalizeBandList(entry.bands || entry.band);
+              return {
+                sets: doneSets,
+                label: `C${arch.cycleNum} Wk ${w}`,
+                bandLabel: bList.length ? formatBandList(bList) : ''
+              };
+            }
+          }
+        }
+      }
+
       return null;
     }
 
@@ -3924,8 +4092,7 @@
     }
 
     function startTimer(seconds = null) {
-      unlockAudio();
-      ensureChimeAudioEl();
+      // Avoid grabbing OS media audio focus while resting (prevents phone volume ducking)
       maybeRequestNotifyPermission();
       if (timerInterval) clearInterval(timerInterval);
       if (seconds !== null) timerSeconds = seconds;
@@ -3934,7 +4101,6 @@
       timerRunning = true;
       updateTimerUI();
       syncWakeLock();
-      startKeepAliveAudio();
       timerInterval = setInterval(syncRestTimerFromClock, 250);
     }
 
@@ -4226,29 +4392,33 @@
         const checked = !!warmup[step.id];
         const pctVal = getWarmupPct(step.id);
         const calcW = warmupBaseNum > 0 ? roundWarmupWeight(warmupBaseNum * (pctVal / 100)) : null;
-        return `<div class="grid grid-cols-[30px_auto_1fr_auto_30px] gap-2.5 items-center px-3 py-2.5 rounded-xl border transition ${
+        const plateHtml = calcW !== null ? formatInlinePlateChipsHtml(calcW, state.unit) : '';
+        return `<div class="px-3 py-2.5 rounded-xl border transition ${
           checked ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-zinc-800/60 border-zinc-800'
         }">
-          <span class="text-xs font-bold tabular-nums ${checked ? 'text-emerald-300' : 'text-zinc-400'}">W${idx + 1}</span>
-          <div class="flex items-center gap-1">
-            <input type="number" min="1" max="200" step="5" inputmode="numeric"
-              data-warmup-pct="${step.id}"
-              value="${escapeHtml(pctVal)}"
-              aria-label="Warmup percentage for set ${idx + 1}"
-              class="warmup-pct-input w-14 px-1.5 py-1 rounded-lg bg-zinc-900 border border-zinc-700 text-center text-xs font-bold text-zinc-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-red-500" />
-            <span class="text-xs font-semibold text-zinc-400">%</span>
+          <div class="grid grid-cols-[30px_auto_1fr_auto_30px] gap-2.5 items-center">
+            <span class="text-xs font-bold tabular-nums ${checked ? 'text-emerald-300' : 'text-zinc-400'}">W${idx + 1}</span>
+            <div class="flex items-center gap-1">
+              <input type="number" min="1" max="200" step="5" inputmode="numeric"
+                data-warmup-pct="${step.id}"
+                value="${escapeHtml(pctVal)}"
+                aria-label="Warmup percentage for set ${idx + 1}"
+                class="warmup-pct-input w-14 px-1.5 py-1 rounded-lg bg-zinc-900 border border-zinc-700 text-center text-xs font-bold text-zinc-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-red-500" />
+              <span class="text-xs font-semibold text-zinc-400">%</span>
+            </div>
+            <span data-warmup-calc="${step.id}" class="text-right text-sm font-extrabold tabular-nums ${checked ? 'line-through opacity-75 ' : ''}${calcW !== null ? 'text-white' : 'text-zinc-500'}">
+              ${calcW !== null ? `${calcW} ${escapeHtml(state.unit)}` : '—'}
+            </span>
+            <span class="text-xs font-semibold text-zinc-400 tabular-nums min-w-[28px] text-right">× ${step.reps}</span>
+            <button type="button" data-warmup-btn="${step.id}" aria-pressed="${checked ? 'true' : 'false'}"
+              aria-label="Mark warmup set ${idx + 1} ${checked ? 'incomplete' : 'complete'}"
+              class="w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
+                checked ? 'bg-emerald-500 text-white border border-emerald-500' : 'bg-zinc-900 border border-zinc-600 text-transparent hover:border-emerald-500/60'
+              }">
+              <i data-lucide="check" class="w-4 h-4"></i>
+            </button>
           </div>
-          <span data-warmup-calc="${step.id}" class="text-right text-sm font-extrabold tabular-nums ${checked ? 'line-through opacity-75 ' : ''}${calcW !== null ? 'text-white' : 'text-zinc-500'}">
-            ${calcW !== null ? `${calcW} ${escapeHtml(state.unit)}` : '—'}
-          </span>
-          <span class="text-xs font-semibold text-zinc-400 tabular-nums min-w-[28px] text-right">× ${step.reps}</span>
-          <button type="button" data-warmup-btn="${step.id}" aria-pressed="${checked ? 'true' : 'false'}"
-            aria-label="Mark warmup set ${idx + 1} ${checked ? 'incomplete' : 'complete'}"
-            class="w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
-              checked ? 'bg-emerald-500 text-white border border-emerald-500' : 'bg-zinc-900 border border-zinc-600 text-transparent hover:border-emerald-500/60'
-            }">
-            <i data-lucide="check" class="w-4 h-4"></i>
-          </button>
+          <div data-warmup-plates="${step.id}" class="mt-1.5 pl-[38px] ${plateHtml ? '' : 'hidden'}">${plateHtml}</div>
         </div>`;
       }).join('');
 
@@ -4407,6 +4577,16 @@
 
           <div class="p-4 sm:p-5 space-y-2.5">
             ${prevBadge}
+            ${isBarbellLiftName(ex.name) && !hasActiveBand ? (() => {
+              const s1w = entry.sets?.[0]?.weight;
+              const pHtml = (s1w !== undefined && String(s1w).trim() !== '') ? formatInlinePlateChipsHtml(s1w, state.unit) : '';
+              return `<button type="button" data-inline-plates="${exIdx}" data-plate-w="${escapeHtml(s1w || '')}"
+                title="Tap to open full Plate Calculator"
+                class="inline-plate-bar w-full text-left px-3 py-1.5 rounded-xl bg-zinc-950/70 border border-zinc-800 hover:border-red-500/40 flex items-center justify-between gap-2 transition cursor-pointer ${pHtml ? '' : 'hidden'}">
+                <span class="flex items-center gap-1.5 flex-wrap min-w-0">${pHtml}</span>
+                <span class="text-[10px] font-semibold text-zinc-500 shrink-0">Plates</span>
+              </button>`;
+            })() : ''}
             <div class="grid grid-cols-[44px_1fr_1fr_44px] sm:grid-cols-[54px_1fr_1fr_48px] gap-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 px-1">
               <div class="text-center">Set</div>
               <div class="text-center">${hasActiveBand ? 'Band' : `Weight (${escapeHtml(state.unit)})`}</div>
@@ -4453,6 +4633,11 @@
               <p class="text-xs text-zinc-400">Week ${state.week} of ${state.totalWeeks} · ${activeExercises.length} exercises</p>
             </div>
             <div class="flex items-center gap-4 text-right flex-wrap">
+              ${!sessionRunning && sessionSeconds === 0 ? `
+              <button id="startWorkoutBtn" type="button"
+                class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-bold shadow-sm transition cursor-pointer">
+                <i data-lucide="play" class="w-3.5 h-3.5"></i> Start Workout
+              </button>` : `
               <div>
                 <div class="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">Elapsed</div>
                 <div class="flex items-center gap-1 justify-end">
@@ -4462,7 +4647,7 @@
                     <i data-lucide="${sessionRunning ? 'pause' : 'play'}" class="w-3 h-3"></i>
                   </button>
                 </div>
-              </div>
+              </div>`}
               <div>
                 <div class="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">Sets</div>
                 <div class="text-sm sm:text-base font-bold text-zinc-100 tabular-nums">${stats.done}/${stats.total}</div>
@@ -4506,21 +4691,6 @@
             </div>
           </div>
         </div>
-
-        ${pendingOrderBannerKey === `${prog.id}_${state.week}_${state.dayIndex}` ? `
-          <div class="bg-zinc-900 border border-red-500/40 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-sm">
-            <span class="text-xs font-semibold text-zinc-200">Order updated for Week ${state.week}. Save for future workouts?</span>
-            <div class="flex items-center gap-1.5">
-              <button id="saveFutureOrderBtn" type="button"
-                class="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold transition cursor-pointer">
-                Save for Future
-              </button>
-              <button id="keepWeekOrderBtn" type="button"
-                class="px-3 py-1.5 rounded-xl border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold transition cursor-pointer">
-                This Week Only
-              </button>
-            </div>
-          </div>` : ''}
 
         <!-- Exercise Cards -->
         <div id="exerciseCardsList" class="space-y-4">
@@ -4590,14 +4760,18 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
         renderWorkoutView();
       });
 
+      const updateWarmupStepPlateRow = (stepId, calcWeight) => {
+        const plateRow = container.querySelector(`[data-warmup-plates="${stepId}"]`);
+        if (!plateRow) return;
+        const htmlChips = calcWeight !== null ? formatInlinePlateChipsHtml(calcWeight, state.unit) : '';
+        plateRow.innerHTML = htmlChips;
+        plateRow.classList.toggle('hidden', !htmlChips);
+      };
+
       const wwInp = document.getElementById('warmupWeightInput');
       if (wwInp) {
         wwInp.addEventListener('input', () => {
-          if (!state.warmupWeights) state.warmupWeights = {};
-          if (!state.warmupWeights[prog.id]) state.warmupWeights[prog.id] = {};
-          if (!state.warmupWeights[prog.id][state.week]) state.warmupWeights[prog.id][state.week] = {};
-          state.warmupWeights[prog.id][state.week][state.dayIndex] = wwInp.value;
-          saveState();
+          setWarmupSessionWeight(prog.id, state.week, state.dayIndex, wwInp.value);
           const num = parseFloat(wwInp.value) || 0;
           WARMUP_STEPS.forEach(step => {
             const badge = container.querySelector(`[data-warmup-calc="${step.id}"]`);
@@ -4605,7 +4779,9 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
             const pctVal = getWarmupPct(step.id);
             const c = num > 0 ? roundWarmupWeight(num * (pctVal / 100)) : null;
             badge.textContent = c !== null ? `${c} ${state.unit}` : '—';
-            const isDone = !!warmup[step.id]; badge.className = `text-right text-sm font-extrabold tabular-nums ${isDone ? 'line-through opacity-75 ' : ''}${c !== null ? 'text-white' : 'text-zinc-500'}`;
+            const isDone = !!warmup[step.id];
+            badge.className = `text-right text-sm font-extrabold tabular-nums ${isDone ? 'line-through opacity-75 ' : ''}${c !== null ? 'text-white' : 'text-zinc-500'}`;
+            updateWarmupStepPlateRow(step.id, c);
           });
         });
       }
@@ -4626,7 +4802,9 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
             const pctVal = getWarmupPct(stepId);
             const c = num > 0 ? roundWarmupWeight(num * (pctVal / 100)) : null;
             badge.textContent = c !== null ? `${c} ${state.unit}` : '—';
-            const isDone = !!warmup[stepId]; badge.className = `text-right text-sm font-extrabold tabular-nums ${isDone ? 'line-through opacity-75 ' : ''}${c !== null ? 'text-white' : 'text-zinc-500'}`;
+            const isDone = !!warmup[stepId];
+            badge.className = `text-right text-sm font-extrabold tabular-nums ${isDone ? 'line-through opacity-75 ' : ''}${c !== null ? 'text-white' : 'text-zinc-500'}`;
+            updateWarmupStepPlateRow(stepId, c);
           }
         });
       });
@@ -4636,18 +4814,27 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
           const id = btn.dataset.warmupBtn;
           const w = ensureWarmup(prog.id, state.week, state.dayIndex);
           w[id] = !w[id];
+          if (WARMUP_STEPS.every(s => !!w[s.id])) {
+            clearWarmupSessionWeight(prog.id, state.week, state.dayIndex);
+            WARMUP_STEPS.forEach(s => { w[s.id] = false; });
+            state.warmupOpen = false;
+            saveState();
+            renderWorkoutView();
+            showToast('Warmup complete!', 'success');
+            return;
+          }
           saveState();
           renderWorkoutView();
         });
       });
 
-      container.querySelectorAll('.set-input').forEach(inp => {
-        inp.addEventListener('focus', () => {
-          if (inp.dataset.field !== 'weight') return;
-          const exIdx = parseInt(inp.dataset.ex, 10);
-          const effEx = getEffectiveExercise(prog.id, state.week, state.dayIndex, exIdx, activeExercises[exIdx]);
-          updateLivePlatePopover(inp, effEx.name);
+      container.querySelectorAll('.inline-plate-bar').forEach(btn => {
+        btn.addEventListener('click', () => {
+          openPlateCalculatorModal(btn.dataset.plateW || '');
         });
+      });
+
+      container.querySelectorAll('.set-input').forEach(inp => {
         inp.addEventListener('input', () => {
           const exIdx = parseInt(inp.dataset.ex, 10);
           const sIdx = parseInt(inp.dataset.set, 10);
@@ -4657,13 +4844,16 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
           if (dayLog[exIdx].sets[sIdx].done) {
             updateStatsLive();
           }
-          if (field === 'weight') {
-            const effEx = getEffectiveExercise(prog.id, state.week, state.dayIndex, exIdx, activeExercises[exIdx]);
-            updateLivePlatePopover(inp, effEx.name);
+          if (field === 'weight' && sIdx === 0) {
+            const bar = container.querySelector(`[data-inline-plates="${exIdx}"]`);
+            if (bar) {
+              const pHtml = String(inp.value || '').trim() !== '' ? formatInlinePlateChipsHtml(inp.value, state.unit) : '';
+              const inner = bar.querySelector('span');
+              if (inner) inner.innerHTML = pHtml;
+              bar.dataset.plateW = String(inp.value || '').trim();
+              bar.classList.toggle('hidden', !pHtml);
+            }
           }
-        });
-        inp.addEventListener('blur', () => {
-          if (inp.dataset.field === 'weight') hideLivePlatePopover(false);
         });
       });
 
@@ -4806,6 +4996,13 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
         });
       });
 
+      const startWOBtn = document.getElementById('startWorkoutBtn');
+      if (startWOBtn) {
+        startWOBtn.addEventListener('click', () => {
+          startStopwatch();
+          renderWorkoutView();
+        });
+      }
       const swBtn = document.getElementById('sessionStopwatchToggle');
       if (swBtn) {
         swBtn.addEventListener('click', () => {
@@ -5096,23 +5293,61 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
                 });
                 if (!commit || toIdx === fromIdx) return;
 
+                const count = activeExercises.length;
                 const newList = activeExercises.map(ex => ({ ...ex }));
                 const [moved] = newList.splice(fromIdx, 1);
                 newList.splice(toIdx, 0, moved);
+
+                // Reorder keyed objects (logs, week subs, band overrides) so sets & weights follow the exercise
+                const remapKeyedObj = (obj) => {
+                  if (!obj || typeof obj !== 'object') return;
+                  const arr = [];
+                  for (let i = 0; i < count; i++) arr.push(obj[i]);
+                  const [mv] = arr.splice(fromIdx, 1);
+                  arr.splice(toIdx, 0, mv);
+                  for (let i = 0; i < count; i++) {
+                    if (arr[i] === undefined) delete obj[i];
+                    else obj[i] = arr[i];
+                  }
+                };
+
+                remapKeyedObj(state.logs?.[prog.id]?.[state.week]?.[state.dayIndex]);
+                remapKeyedObj(state.subs?.[prog.id]?.[state.week]?.[state.dayIndex]);
+                remapKeyedObj(state.bands?.[prog.id]?.[state.week]?.[state.dayIndex]);
 
                 if (!state.weekOrders) state.weekOrders = {};
                 if (!state.weekOrders[prog.id]) state.weekOrders[prog.id] = {};
                 if (!state.weekOrders[prog.id][state.week]) state.weekOrders[prog.id][state.week] = {};
                 state.weekOrders[prog.id][state.week][state.dayIndex] = newList;
 
-                const dl = state.logs?.[prog.id]?.[state.week]?.[state.dayIndex];
-                if (Array.isArray(dl) && dl.length > Math.max(fromIdx, toIdx)) {
-                  const [movedLog] = dl.splice(fromIdx, 1);
-                  dl.splice(toIdx, 0, movedLog);
-                }
-                pendingOrderBannerKey = `${prog.id}_${state.week}_${state.dayIndex}`;
                 saveState();
                 renderWorkoutView();
+                openModal({
+                  title: 'Save New Exercise Order?',
+                  bodyHtml: `<p class="text-sm text-zinc-300">Apply this new order just for <strong>Week ${state.week}</strong>, or save it permanently for future workouts?</p>`,
+                  actions: [
+                    {
+                      label: 'This Week Only',
+                      className: 'px-3.5 py-2 rounded-xl border border-zinc-600 bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs sm:text-sm font-semibold cursor-pointer',
+                      onClick: () => showToast(`Kept new order for Week ${state.week} only.`, 'info')
+                    },
+                    {
+                      label: 'Save for Future',
+                      className: 'px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-bold cursor-pointer',
+                      onClick: () => {
+                        if (!state.customDays) state.customDays = {};
+                        if (!state.customDays[prog.id]) state.customDays[prog.id] = {};
+                        state.customDays[prog.id][state.dayIndex] = newList.map(e => ({ ...e }));
+                        if (state.weekOrders?.[prog.id]?.[state.week]) {
+                          delete state.weekOrders[prog.id][state.week][state.dayIndex];
+                        }
+                        saveState();
+                        renderWorkoutView();
+                        showToast('Order saved for future workouts!', 'success');
+                      }
+                    }
+                  ]
+                });
               }, 165);
             };
 
@@ -5313,6 +5548,7 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
         } else {
           state.history.unshift(snapshot);
         }
+        clearWarmupSessionWeight(prog.id, state.week, state.dayIndex);
         resetTimersForNavigation();
         saveState();
         syncFinishButtonState();
@@ -6667,6 +6903,11 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
       ];
 
       const FEATURES_LIST = [
+      {
+        id: 'workout_flow_v65',
+        title: 'Smarter Workout Flow & Plates',
+        desc: 'Warmup Ramp now shows per-side plates and stays saved during your workout (clears on Save or close). Barbell cards show a permanent plate bar for Set 1, elapsed time has a Start Workout button, auto-timer no longer affects phone volume, suggested weights carry across programs by exercise name, and reorder/set changes pop up with Week vs. Future choices.'
+      },
         { id: 'overview_cycle_dropdown', icon: 'history', title: 'Cycle Switcher in Overview', desc: 'Switch between your Current Cycle and any archived cycle directly from the Overview dropdown to compare past blocks (read-only), or start a new cycle.' },
         { id: 'data_safety_guard', icon: 'shield-check', title: 'Data Safety & Recovery', desc: 'Persistent browser storage, automatic IndexedDB mirroring, last 5 rolling recovery snapshots (History → Snapshots), write-failure alerts, and a gentle backup reminder.' },
         { id: 'progress_calendar', icon: 'calendar', title: 'Workout Tracking Calendar', desc: 'Monthly calendar on the Progress page highlighting every saved session date. Tap a highlighted day to view its summary.' },
