@@ -174,9 +174,9 @@
   <!-- Header -->
   <header class="sticky top-0 z-30 bg-zinc-900/95 backdrop-blur border-b border-zinc-800 no-print">
     <div class="max-w-5xl mx-auto px-4 sm:px-6">
-      <div class="flex items-center justify-between gap-3 h-16">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 pt-2.5 pb-1.5 sm:py-0 sm:h-16">
         <!-- Brand -->
-        <div class="flex items-center gap-2.5 shrink-0">
+        <div class="flex items-center gap-2.5 min-w-0 sm:shrink-0">
           <button id="brandCustomizeBtn" type="button" aria-label="Themes and Features Guide" title="Themes & Features Guide"
             class="relative w-9 h-9 rounded-xl bg-red-600 hover:bg-red-500 text-white flex items-center justify-center shrink-0 shadow-sm transition active:scale-95 cursor-pointer">
             <svg viewBox="18 28 64 44" class="w-6 h-6" fill="currentColor" aria-hidden="true">
@@ -190,15 +190,15 @@
             </svg>
             <span id="featuresNotifyDot" class="hidden absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-zinc-900 pointer-events-none" aria-hidden="true"></span>
           </button>
-          <div class="leading-tight truncate">
+          <div class="leading-tight min-w-0">
             <div class="font-bold text-white text-base tracking-tight">GetHuge</div>
-            <div id="headerSubtitle" class="text-[11px] text-zinc-400 font-medium hidden sm:block">Get Comfortable Being Uncomfortable</div>
+            <div id="headerSubtitle" class="text-[11px] leading-tight text-zinc-400 font-medium">Get Comfortable Being Uncomfortable</div>
           </div>
         </div>
 
         <!-- Program Selector + Unit Toggle -->
-        <div class="flex items-center justify-end gap-2 min-w-0 flex-1">
-          <div class="relative min-w-0 w-full max-w-[155px] sm:max-w-[220px]">
+        <div class="flex items-center sm:justify-end gap-2 min-w-0 w-full sm:w-auto sm:flex-1">
+          <div class="relative min-w-0 flex-1 sm:flex-initial sm:w-full sm:max-w-[220px]">
             <select id="programSelect" aria-label="Select workout split"
               class="appearance-none w-full max-w-full bg-zinc-800 hover:bg-zinc-700 transition text-zinc-100 text-xs sm:text-sm font-semibold pl-3 pr-7 py-2 rounded-xl border border-zinc-700 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-red-500 truncate cursor-pointer">
             </select>
@@ -3729,9 +3729,9 @@
       document.querySelectorAll('.nav-tab').forEach(btn => {
         const active = btn.dataset.tab === state.activeTab;
         if (active) {
-          btn.className = 'nav-tab flex items-center gap-1.5 px-3.5 py-2.5 text-sm font-semibold border-b-2 border-red-500 text-red-400 transition whitespace-nowrap cursor-pointer';
+          btn.className = 'nav-tab flex items-center justify-center sm:justify-start gap-1 sm:gap-1.5 px-1 sm:px-3.5 py-2.5 text-xs sm:text-sm font-semibold border-b-2 border-red-500 text-red-400 transition whitespace-nowrap cursor-pointer';
         } else {
-          btn.className = 'nav-tab flex items-center gap-1.5 px-3.5 py-2.5 text-sm font-semibold border-b-2 border-transparent text-zinc-400 hover:text-zinc-100 transition whitespace-nowrap cursor-pointer';
+          btn.className = 'nav-tab flex items-center justify-center sm:justify-start gap-1 sm:gap-1.5 px-1 sm:px-3.5 py-2.5 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-zinc-400 hover:text-zinc-100 transition whitespace-nowrap cursor-pointer';
         }
       });
       ['workout', 'overview', 'progress', 'history'].forEach(t => {
@@ -5070,10 +5070,199 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
       lucide.createIcons();
     }
 
-    // Render 4-Week Matrix Overview View
+    // Minimal Overview Matrix state
+    let overviewCollapsedDays = new Set();
+
+    function ovCalcE1rm(weightVal, repsVal) {
+      const wt = parseWeightForMath(weightVal).value;
+      const rp = parseFloat(repsVal);
+      if (!wt || !rp || isNaN(wt) || isNaN(rp) || wt <= 0 || rp <= 0) return 0;
+      return rp === 1 ? wt : wt * (1 + rp / 30);
+    }
+
+    function ovGetBestSet(sets) {
+      const done = (sets || []).filter(s => s && s.done);
+      if (!done.length) return null;
+      let best = done[0];
+      let bestScore = ovCalcE1rm(best.weight, best.reps);
+      for (let i = 1; i < done.length; i++) {
+        const s = done[i];
+        const sc = ovCalcE1rm(s.weight, s.reps);
+        if (sc > bestScore) {
+          best = s;
+          bestScore = sc;
+        }
+      }
+      return best;
+    }
+
+    function ovFormatCellLabel(progId, w, dIdx, exIdx, s) {
+      const sBand = formatBandList(normalizeBandList(s.bands || s.band));
+      const eBand = formatBandList(getEffectiveBandForEntry(progId, w, dIdx, exIdx).bands);
+      const effBandLbl = sBand || eBand;
+      if (effBandLbl && !s.weight) return `${effBandLbl}×${s.reps || '?'}`;
+      if (s.weight !== '' || s.reps !== '') return `${s.weight || 'BW'}×${s.reps || '?'}`;
+      return '✓';
+    }
+
+    function openOverviewQuickEditModal(progId, w, dIdx, exIdx) {
+      const day = getProgramDays(progId)[dIdx];
+      const origEx = getDayExercises(progId, dIdx)[exIdx];
+      if (!day || !origEx) return;
+      const ex = getEffectiveExercise(progId, w, dIdx, exIdx, origEx);
+      const existingEntry = state.logs?.[progId]?.[w]?.[dIdx]?.[exIdx];
+      const existingSets = existingEntry?.sets || [];
+      const setCount = Math.max(ex.sets || 3, existingSets.length);
+      const draft = Array.from({ length: setCount }, (_, i) => {
+        const s = existingSets[i];
+        return s
+          ? { ...s, weight: s.weight ?? '', reps: s.reps ?? '', done: !!s.done }
+          : { weight: '', reps: '', done: false };
+      });
+
+      const renderSets = () => {
+        const wrap = document.getElementById('ovEditSetsWrap');
+        if (!wrap) return;
+        wrap.innerHTML = draft.map((s, i) => `
+          <div class="grid grid-cols-[44px_1fr_1fr_40px] gap-2 items-center">
+            <span class="text-xs font-semibold text-zinc-400">Set ${i + 1}</span>
+            <input type="text" inputmode="decimal" data-ov-field="weight" data-ov-idx="${i}" value="${escapeHtml(String(s.weight))}" placeholder="${escapeHtml(state.unit)}"
+              class="w-full px-2.5 py-2 rounded-lg border border-zinc-700 bg-zinc-950 text-zinc-100 text-xs font-semibold text-center tabular-nums focus:outline-none focus:ring-2 focus:ring-red-500" />
+            <input type="text" inputmode="numeric" data-ov-field="reps" data-ov-idx="${i}" value="${escapeHtml(String(s.reps))}" placeholder="reps"
+              class="w-full px-2.5 py-2 rounded-lg border border-zinc-700 bg-zinc-950 text-zinc-100 text-xs font-semibold text-center tabular-nums focus:outline-none focus:ring-2 focus:ring-red-500" />
+            <button type="button" data-ov-done="${i}"
+              class="w-9 h-9 rounded-lg border flex items-center justify-center text-sm font-bold transition cursor-pointer ${
+                s.done ? 'bg-emerald-500 border-emerald-500 text-zinc-950' : 'bg-zinc-800 border-zinc-700 text-zinc-500 hover:text-zinc-300'
+              }">${s.done ? '✓' : '○'}</button>
+          </div>
+        `).join('');
+
+        wrap.querySelectorAll('[data-ov-field]').forEach(inp => {
+          inp.addEventListener('input', () => {
+            const idx = parseInt(inp.dataset.ovIdx, 10);
+            draft[idx][inp.dataset.ovField] = inp.value;
+          });
+        });
+        wrap.querySelectorAll('[data-ov-done]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const idx = parseInt(btn.dataset.ovDone, 10);
+            draft[idx].done = !draft[idx].done;
+            renderSets();
+          });
+        });
+      };
+
+      openModal({
+        title: ex.name,
+        bodyHtml: `
+          <div class="space-y-3">
+            <p class="text-xs text-zinc-400">Week ${w} · ${escapeHtml(day.day)} · ${escapeHtml(ex.prescription || '')}</p>
+            <div class="grid grid-cols-[44px_1fr_1fr_40px] gap-2 text-[10px] font-bold uppercase tracking-wider text-zinc-500 text-center">
+              <span class="text-left">Set</span><span>Weight</span><span>Reps</span><span>Done</span>
+            </div>
+            <div id="ovEditSetsWrap" class="space-y-2"></div>
+          </div>
+        `,
+        actions: [
+          {
+            label: 'Open Day',
+            className: 'px-3 py-2 rounded-xl border border-zinc-700 text-zinc-300 text-xs font-semibold hover:bg-zinc-800 cursor-pointer mr-auto',
+            onClick: () => {
+              if (w !== state.week || dIdx !== state.dayIndex) resetTimersForNavigation();
+              state.week = w;
+              state.dayIndex = dIdx;
+              switchTab('workout');
+            }
+          },
+          {
+            label: 'Cancel',
+            className: 'px-3.5 py-2 rounded-xl border border-zinc-700 text-zinc-200 text-xs sm:text-sm font-semibold hover:bg-zinc-800 cursor-pointer'
+          },
+          {
+            label: 'Save',
+            className: 'px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-bold cursor-pointer',
+            onClick: () => {
+              const dayLog = ensureDayLog(progId, w, dIdx);
+              const existingNote = dayLog[exIdx]?.note || '';
+              dayLog[exIdx] = {
+                ...dayLog[exIdx],
+                sets: draft.map(s => ({ ...s })),
+                note: existingNote
+              };
+              saveState();
+              renderOverviewView();
+              showToast('Updated set log.', 'success');
+            }
+          }
+        ]
+      });
+      renderSets();
+    }
+
+    function openOverviewPeekModal(progId, dIdx, exIdx) {
+      const origEx = getDayExercises(progId, dIdx)[exIdx];
+      if (!origEx) return;
+      const ex = getEffectiveExercise(progId, state.week, dIdx, exIdx, origEx);
+      const weeks = getWeekList();
+      const points = [];
+      weeks.forEach(w => {
+        const entry = state.logs?.[progId]?.[w]?.[dIdx]?.[exIdx];
+        const best = ovGetBestSet(entry?.sets);
+        if (best) {
+          const val = Math.round(ovCalcE1rm(best.weight, best.reps));
+          if (val > 0) points.push({ w, val });
+        }
+      });
+
+      let chartHtml = '<p class="text-xs text-zinc-500 py-4 text-center">No logged sets with weight &amp; reps yet.</p>';
+      if (points.length) {
+        const last = points[points.length - 1].val;
+        const delta = points.length >= 2 ? last - points[0].val : 0;
+        const W = 320, H = 92, padX = 24, padY = 18;
+        const vals = points.map(p => p.val);
+        const minV = Math.min(...vals) - 5;
+        const maxV = Math.max(...vals) + 5;
+        const span = Math.max(10, maxV - minV);
+        const coords = points.map((p, i) => ({
+          ...p,
+          x: points.length === 1 ? W / 2 : padX + (i / (points.length - 1)) * (W - padX * 2),
+          y: H - padY - ((p.val - minV) / span) * (H - padY * 2)
+        }));
+        const poly = coords.map(c => `${c.x},${c.y}`).join(' ');
+        chartHtml = `
+          <div class="space-y-3">
+            <div class="flex items-baseline justify-between">
+              <div class="text-xl font-bold text-zinc-100 tabular-nums">${last} ${escapeHtml(state.unit)} <span class="text-xs font-medium text-zinc-500">est. 1RM</span></div>
+              ${delta ? `<span class="text-xs font-semibold tabular-nums ${delta > 0 ? 'text-emerald-400' : 'text-zinc-400'}">${delta > 0 ? '+' : ''}${delta} ${escapeHtml(state.unit)}</span>` : ''}
+            </div>
+            <div class="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5">
+              <svg viewBox="0 0 ${W} ${H}" class="w-full h-24 block">
+                ${coords.length > 1 ? `<polyline fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="text-red-500" points="${poly}" />` : ''}
+                ${coords.map(c => `
+                  <circle cx="${c.x}" cy="${c.y}" r="3.5" fill="currentColor" class="text-red-500" />
+                  <text x="${c.x}" y="${c.y - 9}" text-anchor="middle" fill="#e4e4e7" font-size="10" font-weight="600">${c.val}</text>
+                  <text x="${c.x}" y="${H - 2}" text-anchor="middle" fill="#71717a" font-size="9.5">W${c.w}</text>
+                `).join('')}
+              </svg>
+            </div>
+          </div>
+        `;
+      }
+
+      openModal({
+        title: ex.name,
+        bodyHtml: chartHtml,
+        actions: [
+          { label: 'Done', className: 'px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-bold cursor-pointer' }
+        ]
+      });
+    }
+
+    // Render Minimal Overview Matrix View
     function renderOverviewView() {
       const container = document.getElementById('view-overview');
       const prog = getProgram();
+      const mode = state.overviewMode === 'sets' ? 'sets' : 'best';
 
       const weeks = getWeekList();
       const weekTotals = weeks.map(w => getWeekStats(prog.id, w));
@@ -5081,53 +5270,105 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
       const totalBlockSets = weekTotals.reduce((a, b) => a + b.total, 0);
       const totalBlockVol = weekTotals.reduce((a, b) => a + b.volume, 0);
 
+      // Dynamic max set slots (so 4+ set lifts never get truncated in All Sets mode)
+      let maxSets = 3;
+      getProgramDays(prog.id).forEach((day, dIdx) => {
+        getDayExercises(prog.id, dIdx).forEach((origEx, exIdx) => {
+          const ex = getEffectiveExercise(prog.id, state.week, dIdx, exIdx, origEx);
+          if ((ex.sets || 0) > maxSets) maxSets = ex.sets;
+          weeks.forEach(w => {
+            const len = state.logs?.[prog.id]?.[w]?.[dIdx]?.[exIdx]?.sets?.length || 0;
+            if (len > maxSets) maxSets = len;
+          });
+        });
+      });
+      const colSpan = mode === 'sets' ? maxSets : 1;
+
+      const getPrevBestE1rm = (w, dIdx, exIdx) => {
+        for (let pw = w - 1; pw >= 1; pw--) {
+          const prevEntry = state.logs?.[prog.id]?.[pw]?.[dIdx]?.[exIdx];
+          const prevBest = ovGetBestSet(prevEntry?.sets);
+          if (prevBest) {
+            const val = ovCalcE1rm(prevBest.weight, prevBest.reps);
+            if (val > 0) return val;
+          }
+        }
+        return null;
+      };
+
       let rowsHtml = '';
       getProgramDays(prog.id).forEach((day, dIdx) => {
-        rowsHtml += `<tr class="bg-zinc-800/90 border-y border-zinc-800">
-          <td class="sticky left-0 z-10 bg-zinc-800 px-3 py-2 text-xs font-bold uppercase tracking-wider text-zinc-200 whitespace-nowrap">
-            ${escapeHtml(day.day)} · ${escapeHtml(day.focus)}
+        const dayKey = `${prog.id}_${dIdx}`;
+        const isCollapsed = overviewCollapsedDays.has(dayKey);
+
+        rowsHtml += `<tr class="bg-zinc-800/70 border-y border-zinc-800">
+          <td colspan="${1 + weeks.length * colSpan}" class="sticky left-0 z-10 bg-zinc-800/90 px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+            <button type="button" data-ov-day-toggle="${escapeHtml(dayKey)}" class="inline-flex items-center gap-2 hover:text-zinc-200 transition cursor-pointer">
+              <span class="inline-block text-[10px] text-zinc-500 transition-transform ${isCollapsed ? '-rotate-90' : ''}">▾</span>
+              <span>${escapeHtml(day.day)} · ${escapeHtml(day.focus)}</span>
+            </button>
           </td>
-          ${weeks.map(() => `<td colspan="3" class="px-2 py-2 text-center text-[11px] font-semibold text-zinc-500">1 · 2 · 3</td>`).join('')}
         </tr>`;
+
+        if (isCollapsed) return;
 
         getDayExercises(prog.id, dIdx).forEach((origEx, exIdx) => {
           const ex = getEffectiveExercise(prog.id, state.week, dIdx, exIdx, origEx);
           const weekCells = weeks.map(w => {
+            const isActive = w === state.week;
             const entry = state.logs?.[prog.id]?.[w]?.[dIdx]?.[exIdx];
-            const slots = [0, 1, 2].map(sIdx => {
-              const s = entry?.sets?.[sIdx];
-              const existsInPlan = sIdx < ex.sets || !!s;
-              if (!existsInPlan) {
-                return `<td class="px-1 py-2 text-center text-[11px] text-zinc-700 border-l border-zinc-800/80">·</td>`;
-              }
-              if (s && s.done) {
-                const sBand = formatBandList(normalizeBandList(s.bands || s.band));
-                const eBand = formatBandList(getEffectiveBandForEntry(prog.id, w, dIdx, exIdx).bands);
-                const effBandLbl = sBand || eBand;
-                const label = effBandLbl && !s.weight
-                  ? `${effBandLbl}×${s.reps || '?'}`
-                  : ((s.weight !== '' || s.reps !== '') ? `${s.weight || 'BW'}×${s.reps || '?'}` : '✓');
-                return `<td class="px-1 py-2 text-center border-l border-zinc-800/80">
-                  <button type="button" data-jump-week="${w}" data-jump-day="${dIdx}"
-                    class="overview-cell px-1.5 py-0.5 rounded bg-red-500/15 text-red-300 border border-red-500/30 text-[11px] font-semibold whitespace-nowrap hover:bg-red-500/25 cursor-pointer">
-                    ${escapeHtml(label)}
-                  </button>
+            const sets = entry?.sets || [];
+
+            if (mode === 'best') {
+              const best = ovGetBestSet(sets);
+              if (best) {
+                const curScore = ovCalcE1rm(best.weight, best.reps);
+                const prevScore = getPrevBestE1rm(w, dIdx, exIdx);
+                const isUp = prevScore !== null && curScore > prevScore + 0.5;
+                const label = ovFormatCellLabel(prog.id, w, dIdx, exIdx, best);
+                return `<td class="px-2 py-2 text-center ${isActive ? 'bg-zinc-800/30' : ''}">
+                  <button type="button" data-ov-edit-w="${w}" data-ov-edit-d="${dIdx}" data-ov-edit-e="${exIdx}"
+                    class="ov-edit-cell px-2.5 py-1 rounded-lg text-xs font-semibold tabular-nums whitespace-nowrap transition cursor-pointer ${
+                      isUp ? 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25' : 'text-zinc-200 hover:bg-zinc-800'
+                    }">${escapeHtml(label)}</button>
                 </td>`;
               }
-              return `<td class="px-1 py-2 text-center border-l border-zinc-800/80">
-                <button type="button" data-jump-week="${w}" data-jump-day="${dIdx}"
-                  class="overview-cell px-1.5 py-0.5 rounded text-zinc-600 hover:bg-zinc-800 hover:text-zinc-300 text-[11px] cursor-pointer">—</button>
+              return `<td class="px-2 py-2 text-center ${isActive ? 'bg-zinc-800/30' : ''}">
+                <button type="button" data-ov-edit-w="${w}" data-ov-edit-d="${dIdx}" data-ov-edit-e="${exIdx}"
+                  class="ov-edit-cell px-2.5 py-1 rounded-lg text-xs text-zinc-600 hover:bg-zinc-800 hover:text-zinc-300 transition cursor-pointer">—</button>
+              </td>`;
+            }
+
+            // All Sets mode (dynamic up to maxSets)
+            return Array.from({ length: maxSets }, (_, sIdx) => {
+              const s = sets[sIdx];
+              const existsInPlan = sIdx < (ex.sets || 3) || !!s;
+              const borderLeft = sIdx === 0 ? 'border-l border-zinc-800/80' : '';
+              if (!existsInPlan) {
+                return `<td class="px-1 py-2 text-center text-[11px] text-zinc-700 ${borderLeft} ${isActive ? 'bg-zinc-800/30' : ''}">·</td>`;
+              }
+              if (s && s.done) {
+                const prevS = state.logs?.[prog.id]?.[w - 1]?.[dIdx]?.[exIdx]?.sets?.[sIdx];
+                const isUp = prevS && prevS.done && ovCalcE1rm(s.weight, s.reps) > ovCalcE1rm(prevS.weight, prevS.reps) + 0.5 && ovCalcE1rm(prevS.weight, prevS.reps) > 0;
+                const label = ovFormatCellLabel(prog.id, w, dIdx, exIdx, s);
+                return `<td class="px-1 py-2 text-center ${borderLeft} ${isActive ? 'bg-zinc-800/30' : ''}">
+                  <button type="button" data-ov-edit-w="${w}" data-ov-edit-d="${dIdx}" data-ov-edit-e="${exIdx}"
+                    class="ov-edit-cell px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums whitespace-nowrap transition cursor-pointer ${
+                      isUp ? 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25' : 'text-zinc-200 hover:bg-zinc-800'
+                    }">${escapeHtml(label)}</button>
+                </td>`;
+              }
+              return `<td class="px-1 py-2 text-center ${borderLeft} ${isActive ? 'bg-zinc-800/30' : ''}">
+                <button type="button" data-ov-edit-w="${w}" data-ov-edit-d="${dIdx}" data-ov-edit-e="${exIdx}"
+                  class="ov-edit-cell px-1.5 py-0.5 rounded-md text-[11px] text-zinc-600 hover:bg-zinc-800 hover:text-zinc-300 transition cursor-pointer">—</button>
               </td>`;
             }).join('');
-            return slots;
           }).join('');
 
-          rowsHtml += `<tr class="border-b border-zinc-800 hover:bg-zinc-800/70/70 transition">
-            <td class="sticky left-0 z-10 bg-zinc-900 px-3 py-2.5 text-xs sm:text-sm font-medium text-zinc-100 whitespace-nowrap">
-              <div class="flex items-center gap-2">
-                <span class="text-[10px] font-bold text-red-400 bg-zinc-800 px-1.5 py-0.5 rounded">${escapeHtml(ex.prescription)}</span>
-                <span>${escapeHtml(ex.name)}</span>
-              </div>
+          rowsHtml += `<tr class="border-b border-zinc-800/80 hover:bg-zinc-800/30 transition">
+            <td class="sticky left-0 z-10 bg-zinc-900 px-4 py-2.5 text-xs sm:text-[13px] font-medium text-zinc-100 whitespace-nowrap">
+              <button type="button" data-ov-peek-d="${dIdx}" data-ov-peek-e="${exIdx}"
+                class="ov-peek-btn text-left hover:text-white transition cursor-pointer">${escapeHtml(ex.name)}</button>
             </td>
             ${weekCells}
           </tr>`;
@@ -5167,24 +5408,40 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
         </div>
 
         <div class="bg-zinc-900 rounded-2xl border border-zinc-800 shadow-sm overflow-hidden">
-          <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between gap-2">
+          <div class="px-4 py-3.5 border-b border-zinc-800 flex items-center justify-between gap-3 flex-wrap">
             <div>
-              <h2 class="text-sm sm:text-base font-bold text-zinc-100">${state.totalWeeks}-Week Sheet Matrix</h2>
-              <p class="text-xs text-zinc-400">Matches your spreadsheet layout — click any cell to log or edit that day.</p>
+              <h2 class="text-sm sm:text-base font-bold text-zinc-100">${state.totalWeeks}-Week Overview</h2>
+              <p class="text-xs text-zinc-500">${escapeHtml(prog.name)}</p>
+            </div>
+            <div class="inline-flex bg-zinc-950 border border-zinc-800 rounded-xl p-0.5 gap-0.5">
+              <button type="button" data-ov-mode="best"
+                class="px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${mode === 'best' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}">Top Set</button>
+              <button type="button" data-ov-mode="sets"
+                class="px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${mode === 'sets' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}">All Sets</button>
             </div>
           </div>
           <div class="overflow-x-auto">
-            <table class="w-full text-left border-collapse min-w-[780px]">
+            <table class="w-full text-left border-collapse ${mode === 'sets' ? 'min-w-[680px]' : ''}">
               <thead>
-                <tr class="bg-zinc-950 text-zinc-100 text-xs">
-                  <th class="sticky left-0 z-10 bg-zinc-950 px-3 py-2.5 font-semibold">Exercise</th>
-                  ${weeks.map(w => `<th colspan="3" class="px-2 py-2.5 text-center font-semibold border-l border-zinc-800 whitespace-nowrap">Week ${w}</th>`).join('')}
+                <tr class="bg-zinc-900 text-zinc-500 text-[11px] uppercase tracking-wider border-b border-zinc-800">
+                  <th class="sticky left-0 z-10 bg-zinc-900 px-4 py-2.5 font-semibold">Exercise</th>
+                  ${weeks.map(w => `<th colspan="${colSpan}" class="px-2 py-2.5 text-center font-semibold whitespace-nowrap ${w === state.week ? 'text-zinc-100 border-b-2 border-red-500' : ''}">W${w}</th>`).join('')}
                 </tr>
               </thead>
               <tbody>${rowsHtml}</tbody>
+              <tfoot>
+                <tr class="border-t border-zinc-800 text-xs font-semibold tabular-nums">
+                  <td class="sticky left-0 z-10 bg-zinc-900 px-4 py-3 text-[11px] uppercase tracking-wider text-zinc-500">Volume</td>
+                  ${weeks.map((w, i) => `<td colspan="${colSpan}" class="px-2 py-3 text-center ${w === state.week ? 'bg-zinc-800/30 text-zinc-200' : 'text-zinc-400'}">${weekTotals[i].volume > 0 ? formatNumber(weekTotals[i].volume) : '—'}</td>`).join('')}
+                </tr>
+              </tfoot>
             </table>
           </div>
         </div>
+
+        <p class="text-[11px] text-zinc-500 text-center">
+          <span class="inline-block w-2 h-2 rounded-sm bg-emerald-500/20 border border-emerald-500/40 align-middle mr-1"></span>progressed vs. last week · Tap a number to edit · Tap a lift for e1RM
+        </p>
 
         ${(() => {
           const archives = (state.archivedBlocks || []).filter(b => b.programId === prog.id);
@@ -5230,14 +5487,37 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
         })()}
       `;
 
-      container.querySelectorAll('.overview-cell').forEach(btn => {
+      container.querySelectorAll('[data-ov-mode]').forEach(btn => {
         btn.addEventListener('click', () => {
-          const jw = parseInt(btn.dataset.jumpWeek, 10);
-          const jd = parseInt(btn.dataset.jumpDay, 10);
-          if (jw !== state.week || jd !== state.dayIndex) resetTimersForNavigation();
-          state.week = jw;
-          state.dayIndex = jd;
-          switchTab('workout');
+          state.overviewMode = btn.dataset.ovMode;
+          saveState();
+          renderOverviewView();
+        });
+      });
+
+      container.querySelectorAll('[data-ov-day-toggle]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const k = btn.dataset.ovDayToggle;
+          if (overviewCollapsedDays.has(k)) overviewCollapsedDays.delete(k);
+          else overviewCollapsedDays.add(k);
+          renderOverviewView();
+        });
+      });
+
+      container.querySelectorAll('.ov-edit-cell').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const w = parseInt(btn.dataset.ovEditW, 10);
+          const d = parseInt(btn.dataset.ovEditD, 10);
+          const e = parseInt(btn.dataset.ovEditE, 10);
+          openOverviewQuickEditModal(prog.id, w, d, e);
+        });
+      });
+
+      container.querySelectorAll('.ov-peek-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const d = parseInt(btn.dataset.ovPeekD, 10);
+          const e = parseInt(btn.dataset.ovPeekE, 10);
+          openOverviewPeekModal(prog.id, d, e);
         });
       });
 
@@ -5471,6 +5751,112 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
     }
 
     // Render Progress View
+    let progressCalYear = new Date().getFullYear();
+    let progressCalMonth = new Date().getMonth();
+
+    function getLocalDateKey(isoStr) {
+      const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return '';
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    function buildProgressCalendarHtml() {
+      const monthLabel = new Date(progressCalYear, progressCalMonth, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+      const firstDay = new Date(progressCalYear, progressCalMonth, 1).getDay();
+      const daysInMonth = new Date(progressCalYear, progressCalMonth + 1, 0).getDate();
+      const todayKey = getLocalDateKey(new Date().toISOString());
+
+      const byDate = {};
+      (state.history || []).forEach(h => {
+        if (!h || !h.date) return;
+        const k = getLocalDateKey(h.date);
+        if (!k) return;
+        if (!byDate[k]) byDate[k] = [];
+        byDate[k].push(h);
+      });
+
+      const prefix = `${progressCalYear}-${String(progressCalMonth + 1).padStart(2, '0')}-`;
+      const monthSessionDays = Object.keys(byDate).filter(k => k.startsWith(prefix)).length;
+      const monthSessions = Object.entries(byDate).filter(([k]) => k.startsWith(prefix)).reduce((a, [, list]) => a + list.length, 0);
+
+      const cells = [];
+      for (let i = 0; i < firstDay; i++) {
+        cells.push('<div class="aspect-square"></div>');
+      }
+      for (let day = 1; day <= daysInMonth; day++) {
+        const key = `${prefix}${String(day).padStart(2, '0')}`;
+        const sessions = byDate[key] || [];
+        const hasLog = sessions.length > 0;
+        const isToday = key === todayKey;
+        const cls = hasLog
+          ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-bold hover:bg-emerald-500/25 cursor-pointer'
+          : 'text-zinc-400 border border-transparent';
+        const todayRing = isToday ? 'ring-1 ring-red-500/70' : '';
+        if (hasLog) {
+          cells.push(`<button type="button" data-cal-day="${key}" class="aspect-square rounded-xl flex flex-col items-center justify-center text-xs tabular-nums transition ${cls} ${todayRing}" title="${sessions.length} session${sessions.length > 1 ? 's' : ''}">
+            <span>${day}</span>
+            <span class="w-1 h-1 rounded-full bg-emerald-400 mt-0.5"></span>
+          </button>`);
+        } else {
+          cells.push(`<div class="aspect-square rounded-xl flex items-center justify-center text-xs tabular-nums ${cls} ${todayRing}">${day}</div>`);
+        }
+      }
+
+      const dayHeaders = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+        .map(d => `<div class="text-center text-[10px] font-bold uppercase tracking-wider text-zinc-500 pb-1">${d}</div>`).join('');
+
+      return `
+        <div class="bg-zinc-900 rounded-2xl border border-zinc-800 p-5 shadow-sm">
+          <div class="flex items-center justify-between gap-2 mb-4">
+            <div>
+              <h2 class="text-sm sm:text-base font-bold text-zinc-100">Workout Calendar</h2>
+              <p class="text-xs text-zinc-400">${monthSessionDays} active day${monthSessionDays === 1 ? '' : 's'} · ${monthSessions} saved session${monthSessions === 1 ? '' : 's'} in ${escapeHtml(monthLabel)}</p>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button type="button" id="calPrevMonth" aria-label="Previous month"
+                class="w-8 h-8 rounded-lg border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 flex items-center justify-center cursor-pointer transition">
+                <i data-lucide="chevron-left" class="w-4 h-4"></i>
+              </button>
+              <button type="button" id="calTodayBtn"
+                class="px-2.5 h-8 rounded-lg border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold cursor-pointer transition">
+                Today
+              </button>
+              <button type="button" id="calNextMonth" aria-label="Next month"
+                class="w-8 h-8 rounded-lg border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 flex items-center justify-center cursor-pointer transition">
+                <i data-lucide="chevron-right" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </div>
+          <div class="grid grid-cols-7 gap-1 sm:gap-1.5 max-w-md mx-auto">
+            ${dayHeaders}
+            ${cells.join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function openCalendarDayModal(dateKey) {
+      const sessions = (state.history || []).filter(h => h && h.date && getLocalDateKey(h.date) === dateKey);
+      if (!sessions.length) return;
+      const [y, m, d] = dateKey.split('-').map(Number);
+      const niceDate = new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'short', month: 'long', day: 'numeric', year: 'numeric' });
+      const bodyHtml = `<div class="space-y-2.5">${sessions.map(s => {
+        const dur = s.durationSec ? ` · ${formatDuration(s.durationSec)}` : '';
+        return `<div class="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
+          <div class="text-sm font-bold text-zinc-100">${escapeHtml(s.programName || 'Workout')} — ${escapeHtml(s.dayLabel || '')}</div>
+          <div class="text-xs text-zinc-400 mt-0.5">Week ${s.week || '?'} · ${escapeHtml(s.focus || '')}</div>
+          <div class="text-xs text-zinc-300 font-semibold mt-1.5 tabular-nums">${s.setsCompleted || 0}/${s.totalSets || 0} sets · ${formatNumber(s.volume || 0)} ${escapeHtml(s.unit || state.unit)}${escapeHtml(dur)}</div>
+        </div>`;
+      }).join('')}</div>`;
+      openModal({
+        title: niceDate,
+        bodyHtml,
+        actions: [
+          { label: 'Close', className: 'px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-bold cursor-pointer' }
+        ]
+      });
+    }
+
     function renderProgressView() {
       const container = document.getElementById('view-progress');
       const prog = getProgram();
@@ -5511,17 +5897,6 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
         </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <!-- Weekly Volume Chart -->
-          <div class="bg-zinc-900 rounded-2xl border border-zinc-800 p-5 shadow-sm">
-            <div class="mb-3">
-              <h2 class="text-sm sm:text-base font-bold text-zinc-100">Weekly Volume (${escapeHtml(prog.name)})</h2>
-              <p class="text-xs text-zinc-400">Total weight × reps across completed working sets (${escapeHtml(state.unit)}).</p>
-            </div>
-            <div class="relative h-64">
-              <canvas id="weeklyVolumeCanvas"></canvas>
-            </div>
-          </div>
-
           <!-- Exercise Strength Chart -->
           <div class="bg-zinc-900 rounded-2xl border border-zinc-800 p-5 shadow-sm">
             <div class="flex flex-wrap items-start justify-between gap-2 mb-3">
@@ -5550,7 +5925,20 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
               </div>
             `}
           </div>
+
+          <!-- Weekly Volume Chart -->
+          <div class="bg-zinc-900 rounded-2xl border border-zinc-800 p-5 shadow-sm">
+            <div class="mb-3">
+              <h2 class="text-sm sm:text-base font-bold text-zinc-100">Weekly Volume (${escapeHtml(prog.name)})</h2>
+              <p class="text-xs text-zinc-400">Total weight × reps across completed working sets (${escapeHtml(state.unit)}).</p>
+            </div>
+            <div class="relative h-64">
+              <canvas id="weeklyVolumeCanvas"></canvas>
+            </div>
+          </div>
         </div>
+
+        ${buildProgressCalendarHtml()}
       `;
 
       // Destroy previous charts cleanly
@@ -5594,6 +5982,29 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
       if (goBtn) {
         goBtn.addEventListener('click', () => switchTab('workout'));
       }
+
+      const calPrev = document.getElementById('calPrevMonth');
+      if (calPrev) calPrev.addEventListener('click', () => {
+        progressCalMonth--;
+        if (progressCalMonth < 0) { progressCalMonth = 11; progressCalYear--; }
+        renderProgressView();
+      });
+      const calNext = document.getElementById('calNextMonth');
+      if (calNext) calNext.addEventListener('click', () => {
+        progressCalMonth++;
+        if (progressCalMonth > 11) { progressCalMonth = 0; progressCalYear++; }
+        renderProgressView();
+      });
+      const calToday = document.getElementById('calTodayBtn');
+      if (calToday) calToday.addEventListener('click', () => {
+        const now = new Date();
+        progressCalYear = now.getFullYear();
+        progressCalMonth = now.getMonth();
+        renderProgressView();
+      });
+      container.querySelectorAll('[data-cal-day]').forEach(btn => {
+        btn.addEventListener('click', () => openCalendarDayModal(btn.dataset.calDay));
+      });
 
       if (exNames.length && state.progressExercise && exRecords[state.progressExercise]) {
         const pts = exRecords[state.progressExercise];
@@ -5876,6 +6287,8 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
       ];
 
       const FEATURES_LIST = [
+        { id: 'progress_calendar', icon: 'calendar', title: 'Workout Tracking Calendar', desc: 'Monthly calendar on the Progress page highlighting every saved session date. Tap a highlighted day to view its summary.' },
+        { id: 'overview_minimal_matrix', icon: 'layout-grid', title: 'Minimal Overview Matrix', desc: 'Toggle Top Set or All Sets (4+ sets supported), collapse days, tap any number to quick-edit in place, or tap a lift for its e1RM sparkline.' },
         { id: 'set_logging', icon: 'dumbbell', title: 'Clean Set Logging', desc: 'Track weight, reps, notes, and BW± lifts. Add or remove sets in each card’s ⋯ menu; empty reps auto-fill the top of the range.' },
         { id: 'split_last_week', icon: 'trending-up', title: 'Split Last-Week Bar & +5 lb', desc: 'Shows last week per set (e.g. 75×7, 75×6). Tap to copy, or tap +5 lb (+2.5 kg) to bump weight only.' },
         { id: 'file_import', icon: 'file-up', title: 'Custom Programs & File Import', desc: 'Build splits with library or custom exercises (including Abs), or autofill from .csv, .json, or .txt files.' },
