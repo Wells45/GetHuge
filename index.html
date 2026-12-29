@@ -3716,6 +3716,34 @@
         }
       }
 
+      // 2b. Any OTHER program's live logs (even if not saved to History yet), matched by exercise name
+      const allProgIds = Object.keys(state.logs || {}).filter(id => id !== programId);
+      for (const otherPid of allProgIds) {
+        const oProg = getProgram(otherPid);
+        const oLogs = state.logs[otherPid] || {};
+        const oWeeksDesc = Object.keys(oLogs).map(Number).filter(n => !isNaN(n)).sort((a, b) => b - a);
+        for (const ow of oWeeksDesc) {
+          const oDayKeys = Object.keys(oLogs[ow] || {}).map(Number).filter(n => !isNaN(n)).sort((a, b) => b - a);
+          for (const od of oDayKeys) {
+            const oExs = getDayExercises(otherPid, od, ow);
+            for (let oi = 0; oi < oExs.length; oi++) {
+              const oEff = getEffectiveExercise(otherPid, ow, od, oi, oExs[oi]);
+              if (!matchesTarget(oEff.name)) continue;
+              const entry = oLogs[ow]?.[od]?.[oi];
+              if (!entry || !Array.isArray(entry.sets)) continue;
+              const doneSets = entry.sets.filter(s => s && s.done && (s.weight !== '' || s.reps !== ''));
+              if (doneSets.length === 0) continue;
+              const bandObj = getEffectiveBandForEntry(otherPid, ow, od, oi);
+              return {
+                sets: doneSets,
+                label: `${oProg ? oProg.name : 'Previous'} · Wk ${ow}`,
+                bandLabel: bandObj && bandObj.bands.length ? formatBandList(bandObj.bands) : ''
+              };
+            }
+          }
+        }
+      }
+
       // 3. History across ALL programs (newest saved session first), matched by exercise name
       if (Array.isArray(state.history) && state.history.length > 0) {
         for (const h of state.history) {
@@ -4461,7 +4489,7 @@
                 summaryHtml = `<strong class="text-white truncate">${pairs}</strong>`;
               }
               return `<div class="flex items-center gap-2 pb-1">
-                <button type="button" data-copy-prev="${exIdx}" title="Copy last week's sets"
+                <button type="button" data-copy-prev="${exIdx}" title="Copy last logged sets (${escapeHtml(prevInfo.label)})"
                   class="copy-prev-btn flex-1 min-w-0 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-zinc-800/80 hover:bg-zinc-800 border border-zinc-700 hover:border-red-500/40 text-xs font-semibold text-zinc-300 tabular-nums transition cursor-pointer">
                   <span class="flex items-center gap-1.5 min-w-0 truncate">
                     <span class="text-zinc-400 shrink-0">Last:</span>
@@ -5338,6 +5366,22 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
                         if (!state.customDays) state.customDays = {};
                         if (!state.customDays[prog.id]) state.customDays[prog.id] = {};
                         state.customDays[prog.id][state.dayIndex] = newList.map(e => ({ ...e }));
+                        // Remap logs, subs, and bands for all other weeks that follow customDays
+                        // so historical weights & sets stay attached to the right exercise!
+                        const allLogWeeks = Object.keys(state.logs?.[prog.id] || {});
+                        const allSubWeeks = Object.keys(state.subs?.[prog.id] || {});
+                        const allBandWeeks = Object.keys(state.bands?.[prog.id] || {});
+                        const weekSet = new Set([...allLogWeeks, ...allSubWeeks, ...allBandWeeks]);
+                        weekSet.forEach(wkKey => {
+                          if (wkKey === String(state.week)) return;
+                          if (wkKey !== 'all') {
+                            const hasWeekOrder = Array.isArray(state.weekOrders?.[prog.id]?.[wkKey]?.[state.dayIndex]);
+                            if (hasWeekOrder) return;
+                          }
+                          remapKeyedObj(state.logs?.[prog.id]?.[wkKey]?.[state.dayIndex]);
+                          remapKeyedObj(state.subs?.[prog.id]?.[wkKey]?.[state.dayIndex]);
+                          remapKeyedObj(state.bands?.[prog.id]?.[wkKey]?.[state.dayIndex]);
+                        });
                         if (state.weekOrders?.[prog.id]?.[state.week]) {
                           delete state.weekOrders[prog.id][state.week][state.dayIndex];
                         }
