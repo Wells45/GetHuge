@@ -7530,6 +7530,49 @@ const addWeekBtn = document.getElementById('addWeekPillBtn');
         document.querySelectorAll('details[open]').forEach(d => d.removeAttribute('open'));
       };
 
+      // Default to the next workout day in the current program on fresh app open
+      function advanceToNextWorkoutOnBoot() {
+        if (!state.programSelected) return;
+        const days = getProgramDays(state.programId);
+        if (!days || days.length === 0) return;
+
+        // If the current day has unsaved checked-off sets (mid-workout), stay on it
+        const curDayLog = state.logs?.[state.programId]?.[state.week]?.[state.dayIndex];
+        const hasCheckedSets = curDayLog && Object.values(curDayLog).some(e => e && Array.isArray(e.sets) && e.sets.some(s => s && s.done));
+        const curSaved = Array.isArray(state.history) && state.history.some(h =>
+          h && h.programId === state.programId &&
+          Number(h.week) === Number(state.week) &&
+          (h.dayIndex !== undefined ? Number(h.dayIndex) === Number(state.dayIndex) : h.dayLabel === days[state.dayIndex]?.day)
+        );
+        if (hasCheckedSets && !curSaved) return;
+
+        // Find the most recent saved session for this program
+        const lastSaved = (state.history || []).find(h => h && h.programId === state.programId);
+        if (!lastSaved) return;
+        const lastW = Math.max(1, parseInt(lastSaved.week, 10) || 1);
+        let lastD = lastSaved.dayIndex !== undefined ? parseInt(lastSaved.dayIndex, 10) : -1;
+        if (isNaN(lastD) || lastD < 0) {
+          lastD = days.findIndex(d => d.day === lastSaved.dayLabel);
+        }
+        if (lastD < 0) return;
+
+        const maxW = Math.max(1, parseInt(state.totalWeeks, 10) || 8);
+        let nextW = lastW;
+        let nextD = lastD;
+        if (lastD < days.length - 1) {
+          nextD = lastD + 1;
+        } else if (lastW < maxW) {
+          nextW = lastW + 1;
+          nextD = 0;
+        }
+        if (state.week !== nextW || state.dayIndex !== nextD) {
+          state.week = nextW;
+          state.dayIndex = nextD;
+          saveState();
+        }
+      }
+
+      advanceToNextWorkoutOnBoot();
       updateFeaturesDot();
       resetWarmupState(true);
       switchTab('workout');
